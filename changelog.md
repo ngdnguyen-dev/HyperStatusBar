@@ -1,5 +1,17 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v2.9.1 (2026-12-28)
+### Bật / tắt chống HyperOS tự ẩn icon khi hiện Đảo linh động (Dynamic Island)
+- **Thêm tuỳ chọn `Chống hệ thống tự ẩn icon khi hiện Đảo` (`island.keepIcons`, mặc định BẬT)** ngay trong mục *Đảo linh động (Dynamic Island)* (nạp nóng tức thì `0ms`, có mô phỏng trực tiếp trên khung xem trước 1:1):
+  - **Khi BẬT (mặc định, tối ưu cho bố cục 3 dòng)**:
+    - **Icon trạng thái (`Bluetooth`, `Điểm phát sóng`, `Im lặng/Rung`, `Báo thức`, `VPN`, `Tai nghe`...)**: Đọc trực tiếp cờ hoạt động thật `StatusBarIcon.visible`, chặn `RealContainerIslandMonitor` của HyperOS tự ẩn icon khi Đảo xuất hiện (nhưng vẫn tự ẩn ngay nếu bạn tắt Bluetooth/Điểm phát sóng thật).
+    - **Icon thông báo**: Chặn `NotificationContainerIslandMonitor` bóp chiều rộng/ẩn biểu tượng thông báo trong `NotificationIconContainer`, giữ đầy đủ thông báo ở Hàng 3 Trái.
+    - **Icon pin**: Giữ nguyên biểu tượng pin không bị HyperOS ẩn mất khi hiện Đảo sạc.
+  - **Khi TẮT**: Khôi phục hành vi mặc định của HyperOS — cho phép hệ thống tự ẩn bớt icon trạng thái, thông báo & pin khi Đảo linh động xuất hiện.
+- Duy trì theo dõi trạng thái Đảo linh động kể cả khi người dùng tắt bố cục 3 dòng nhưng vẫn bật chống tự ẩn icon.
+
+---
+
 ## v2.9.0 (2026-12-28)
 ### Tự động thu gọn bố cục 3 dòng riêng khi hiện Đảo linh động (Dynamic Island)
 - **Tự nhận diện & đo độ rộng Đảo linh động tức thì (`< 16ms`)**:

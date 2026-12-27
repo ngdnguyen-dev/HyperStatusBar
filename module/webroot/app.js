@@ -104,7 +104,7 @@ const DEFAULT_CONFIG = {
   island: {
     mode: "auto_3row", applySides: "both", autoDetectWidth: true,
     widthPct: 46, extraGap: 3, row3Scale: 82, heightPx: 0,
-    compactSingleLine: true, autoCollapseEmpty: true, animEnabled: true,
+    compactSingleLine: true, autoCollapseEmpty: true, animEnabled: true, keepIcons: true,
     marginTop: 1, marginBottom: 1, rowGap: -2, slotGap: 1,
     row1MarginLeft: 16, row1MarginRight: 16,
     row2MarginLeft: 6, row2MarginRight: 6,
@@ -410,6 +410,8 @@ function buildWifiSvg(baseTint) {
 }
 
 function buildStatusIconsHtml(baseTint) {
+  // Mô phỏng 1:1: khi hiện Đảo và tắt "Chống hệ thống tự ẩn icon", HyperOS sẽ tự ẩn cụm icon trạng thái
+  if (pvIslandOn && cfg.island && cfg.island.keepIcons === false) return "";
   const sc = ((cfg.statusIcons.size || 100) / 100) * ((cfg.statusIcons.scale || 100) / 100);
   const col = argbToCss(cfg.statusIcons.color, baseTint);
   const dim = Math.round(14.5 * sc);
@@ -592,15 +594,18 @@ function renderSlotPreview(slot, baseTint, compact1Line = false) {
     }
     case "notifications": {
       if (!pvHasNotif) return "";
+      const osHideNotif = pvIslandOn && cfg.island && cfg.island.keepIcons === false;
       const sc = ((cfg.notifications.size || 100) / 100) * ((cfg.notifications.scale || 100) / 100);
       const sz = Math.round(13 * sc);
       const colored = cfg.notifications.colored !== false;
       const monoCol = argbToCss(cfg.notifications.color, baseTint);
-      const list = [
-        { bg: "#2196F3", ch: "Z" },
-        { bg: "#00C853", ch: "M" },
-        { bg: "#FF5722", ch: "S" }
-      ];
+      const list = osHideNotif
+        ? [{ bg: "#2196F3", ch: "Z" }]
+        : [
+            { bg: "#2196F3", ch: "Z" },
+            { bg: "#00C853", ch: "M" },
+            { bg: "#FF5722", ch: "S" }
+          ];
       if (cfg.notifications.reverseOrder) list.reverse();
       return `<span class="pv-notif-group">${list.map(n =>
         `<span class="pv-notif-dot" style="width:${sz}px;height:${sz}px;background:${colored ? n.bg : monoCol};color:${colored ? '#fff' : (pvLightMode ? '#fff' : '#000')}">${n.ch}</span>`

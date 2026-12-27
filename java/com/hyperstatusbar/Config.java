@@ -248,6 +248,7 @@ public class Config {
     public boolean islandCompactSingleLine = true;
     public boolean islandAutoCollapseEmpty = true;
     public boolean islandAnimEnabled = true;
+    public boolean islandKeepIcons = true;
     public int islandMarginTop = 1;
     public int islandMarginBottom = 1;
     public int islandRowGap = -2; // -16..16
@@ -551,6 +552,7 @@ public class Config {
                 c.islandCompactSingleLine = isl.optBoolean("compactSingleLine", c.islandCompactSingleLine);
                 c.islandAutoCollapseEmpty = isl.optBoolean("autoCollapseEmpty", c.islandAutoCollapseEmpty);
                 c.islandAnimEnabled = isl.optBoolean("animEnabled", c.islandAnimEnabled);
+                c.islandKeepIcons = isl.optBoolean("keepIcons", c.islandKeepIcons);
                 c.islandMarginTop = clamp(isl.optInt("marginTop", c.islandMarginTop), 0, 24);
                 c.islandMarginBottom = clamp(isl.optInt("marginBottom", c.islandMarginBottom), 0, 24);
                 c.islandRowGap = clamp(isl.optInt("rowGap", c.islandRowGap), -16, 16);

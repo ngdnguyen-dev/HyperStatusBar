@@ -1,7 +1,7 @@
 id=hyperstatusbar
 name=HyperStatusBar (Không cần LSPosed)
-version=v2.9.0
-versionCode=290
+version=v2.9.1
+versionCode=291
 author=ngdnguyen-dev
-description=Tuỳ biến thanh trạng thái HyperOS không cần LSPosed: tự động thu gọn thành 3 dòng riêng khi hiện Đảo linh động (Dynamic Island) kèm bảng kéo thả 6 ô độc lập & tự đo độ rộng Đảo, hiệu ứng thời tiết Perlin-Worley 3D, thu gọn 1↔2 hàng & WebUI tiếng Việt 1:1.
+description=Tuỳ biến thanh trạng thái HyperOS không cần LSPosed: tự thu gọn 3 dòng riêng khi hiện Đảo linh động (Dynamic Island) kèm chống hệ thống tự ẩn icon trạng thái/thông báo/pin, bảng kéo thả 6 ô độc lập, hiệu ứng thời tiết Perlin-Worley 3D & WebUI tiếng Việt 1:1.
 updateJson=https://raw.githubusercontent.com/ngdnguyen-dev/HyperStatusBar/main/update.json

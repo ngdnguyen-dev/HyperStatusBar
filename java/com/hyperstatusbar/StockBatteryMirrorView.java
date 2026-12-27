@@ -18,6 +18,7 @@ import android.view.ViewGroup;
 public class StockBatteryMirrorView extends View {
     private ViewGroup sourceBattery;
     private Config cfg = new Config();
+    private boolean hiddenByIsland = false;
     private int lastMeasuredW = 0;
     private long lastSourceSig = 0L;
     private final Paint tintLayerPaint = new Paint();
@@ -44,7 +45,7 @@ public class StockBatteryMirrorView extends View {
 
     public void applyConfig(Config c) {
         this.cfg = c;
-        setVisibility(c.batteryShowIcon ? VISIBLE : GONE);
+        updateVisibilityState();
         setTranslationY(dp(c.batteryOffsetY * 0.5f));
         if (c.batteryPercentColor != cachedTintColor) {
             cachedTintColor = c.batteryPercentColor;
@@ -56,6 +57,24 @@ public class StockBatteryMirrorView extends View {
         lastSourceSig = 0L;
         requestLayout();
         invalidate();
+    }
+
+    /** When user turns OFF islandKeepIcons, mirrors HyperOS hiding battery during Charging Island. */
+    public boolean setHiddenByIsland(boolean hidden) {
+        if (this.hiddenByIsland == hidden) return false;
+        this.hiddenByIsland = hidden;
+        updateVisibilityState();
+        lastSourceSig = 0L;
+        requestLayout();
+        invalidate();
+        return true;
+    }
+
+    private void updateVisibilityState() {
+        int want = (cfg.batteryShowIcon && !hiddenByIsland) ? VISIBLE : GONE;
+        if (getVisibility() != want) {
+            setVisibility(want);
+        }
     }
 
     public void refresh() {
@@ -136,7 +155,7 @@ public class StockBatteryMirrorView extends View {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        if (!cfg.batteryShowIcon) {
+        if (!cfg.batteryShowIcon || hiddenByIsland) {
             setMeasuredDimension(0, 0);
             return;
         }
@@ -149,7 +168,7 @@ public class StockBatteryMirrorView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        if (!cfg.batteryShowIcon || sourceBattery == null) return;
+        if (!cfg.batteryShowIcon || hiddenByIsland || sourceBattery == null) return;
         int srcH = sourceBattery.getHeight();
         int cw = computeContentWidth();
         if (srcH <= 0 || cw <= 0) return;

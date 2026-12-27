@@ -234,6 +234,7 @@
     "compactSingleLine": true,
     "autoCollapseEmpty": true,
     "animEnabled": true,
+    "keepIcons": true,
     "marginTop": 1,
     "marginBottom": 1,
     "rowGap": -2,

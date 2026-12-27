@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
-  <link rel="stylesheet" href="style.css?v=290" />
+  <link rel="stylesheet" href="style.css?v=291" />
 </head>
 <body>
   <!-- Thanh tiêu đề cố định -->
@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">2.9.0</span>
+        <span class="ver-pill">2.9.1</span>
       </div>
     </div>
     <div class="top-actions">
@@ -424,6 +424,14 @@
         <div class="slider-row">
           <div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng hở an toàn hai bên mép Đảo (dp)</span><b class="val" data-val="island.extraGap">3</b></div>
           <input type="range" min="-4" max="20" step="1" data-path="island.extraGap" />
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">👁</div>
+          <div class="item-text">
+            <b>Chống hệ thống tự ẩn icon khi hiện Đảo</b>
+            <small>Bật: giữ đủ icon trạng thái (Bluetooth, Điểm phát sóng, Im lặng...), thông báo &amp; pin cho bố cục 3 dòng • Tắt: để HyperOS tự ẩn bớt icon như mặc định</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="island.keepIcons" /><span class="slider"></span></label>
         </div>
         <div class="row-item">
           <div class="item-icon sm">1L</div>
@@ -1125,6 +1133,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=290"></script>
+  <script src="app.js?v=291"></script>
 </body>
 </html>

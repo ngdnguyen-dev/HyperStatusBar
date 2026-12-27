@@ -36,8 +36,10 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Core controller running inside com.android.systemui.
@@ -101,6 +103,21 @@ public class StatusBarController {
     // Reflection method caches (populated once per View class -> zero reflection overhead!)
     private final Map<Class<?>, Method> slotMethodCache = new HashMap<>();
     private final Map<Class<?>, Method> visStateMethodCache = new HashMap<>();
+    private final Map<Class<?>, Method> setVisStateMethodCache = new HashMap<>();
+    private final Map<Class<?>, Method> getStatusBarIconMethodCache = new HashMap<>();
+    private Field statusBarIconVisibleField = null;
+    private boolean statusBarIconVisibleFieldSearched = false;
+    private final Set<String> activeSlotsBeforeIsland = new HashSet<>();
+    private ViewGroup notifIconContainer = null;
+    private boolean notifIslandReflectSearched = false;
+    private Field notifInjectField = null;
+    private Field notifInjectMonitorField = null;
+    private Field notifMonitorShowingField = null;
+    private Field notifMonitorWidthField = null;
+    private Field notifActualLayoutWidthField = null;
+    private Method notifResetStatesMethod = null;
+    private Method notifCalcXMethod = null;
+    private Method notifApplyStatesMethod = null;
     private String lastNotifStyleSig = "";
 
     private LinearLayout hyperRoot;
@@ -152,6 +169,19 @@ public class StatusBarController {
         public void run() {
             if (!screenOn || !cfg.enabled) return;
             checkDynamicIslandState(false);
+        }
+    };
+
+    private final Runnable islandIconsPostSyncTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!screenOn || !cfg.enabled) return;
+            lastStatusIconsSignature = "";
+            syncNotifIslandBehavior();
+            syncBatteryIslandVisibility();
+            syncFilteredStatusIcons();
+            syncAutoCollapse(true);
+            invalidateKeyguardMirror();
         }
     };
 
@@ -209,15 +239,17 @@ public class StatusBarController {
                     enforceStockContentsHidden();
                     syncKeyguardVisibility();
                     syncAdaptiveTint();
+                    checkDynamicIslandState(true);
+                    syncBatteryIslandVisibility();
                     if (stockBatteryMirrorView != null && "default".equals(cfg.batteryIconStyle)) {
                         syncStockBatterySource();
                         if (stockBatteryMirrorView.refreshIfChanged()) {
                             invalidateKeyguardMirror();
                         }
                     }
+                    syncNotifIslandBehavior();
                     syncFilteredStatusIcons();
                     styleNotifArea();
-                    checkDynamicIslandState(true);
                     syncAutoCollapse(true);
                 }
             } catch (Throwable t) {
@@ -465,6 +497,7 @@ public class StatusBarController {
         mainHandler.removeCallbacks(resumeVisualAnimTask);
         mainHandler.removeCallbacks(islandCheckTask);
         mainHandler.removeCallbacks(islandCloseDebounceTask);
+        mainHandler.removeCallbacks(islandIconsPostSyncTask);
         islandCheckPosted = false;
         if (widgets != null) widgets.pauseForScreenOff();
         if (weatherSyncManager != null) weatherSyncManager.pauseForScreenOff();
@@ -484,6 +517,7 @@ public class StatusBarController {
         mainHandler.removeCallbacks(resumeVisualAnimTask);
         mainHandler.removeCallbacks(islandCheckTask);
         mainHandler.removeCallbacks(islandCloseDebounceTask);
+        mainHandler.removeCallbacks(islandIconsPostSyncTask);
         islandCheckPosted = false;
 
         // Step 1 (T+0ms, <0.3ms): instant lockscreen bar sync & clock refresh so wake frame is crisp with 0 jank
@@ -1018,7 +1052,7 @@ public class StatusBarController {
         if (stockBattery != null && !stockBatteryIslandHooked) {
             stockBatteryIslandHooked = true;
             stockBattery.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-                if (screenOn && cfg.enabled && !"off".equals(cfg.islandMode)) {
+                if (screenOn && cfg.enabled && needsIslandMonitoring()) {
                     scheduleIslandCheck();
                 }
             });
@@ -1067,16 +1101,20 @@ public class StatusBarController {
         return null;
     }
 
+    private boolean needsIslandMonitoring() {
+        return !"off".equals(cfg.islandMode) || cfg.islandKeepIcons;
+    }
+
     private void installDynamicIslandGuard(final View diRoot) {
         if (diRoot == null || dynamicIslandHooked) return;
         dynamicIslandHooked = true;
         diRoot.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if (screenOn && cfg.enabled && !"off".equals(cfg.islandMode)) {
+            if (screenOn && cfg.enabled && needsIslandMonitoring()) {
                 scheduleIslandCheck();
             }
         });
         diRoot.getViewTreeObserver().addOnPreDrawListener(() -> {
-            if (screenOn && cfg.enabled && !"off".equals(cfg.islandMode)) {
+            if (screenOn && cfg.enabled && needsIslandMonitoring()) {
                 boolean vis = diRoot.getVisibility() == View.VISIBLE && diRoot.getHeight() > 0 && diRoot.getAlpha() > 0.05f;
                 if (vis != islandCurrentlyShowing || vis) {
                     scheduleIslandCheck();
@@ -1235,12 +1273,17 @@ public class StatusBarController {
 
         if (modeChanged) {
             Log.i(TAG, "Island state transition -> showing=" + islandCurrentlyShowing
-                + " threeRow=" + want3Row + " bounds=[" + detectedIslandLeftPx + "," + detectedIslandRightPx + "]");
+                + " threeRow=" + want3Row + " keepIcons=" + cfg.islandKeepIcons
+                + " bounds=[" + detectedIslandLeftPx + "," + detectedIslandRightPx + "]");
             ViewGroup host = statusBarIconsFrame != null ? statusBarIconsFrame : statusBarRoot;
             if (host != null) {
                 if (widgets != null) widgets.setThreeRowCompact(want3Row && cfg.islandCompactSingleLine);
                 buildOrUpdateOverlay(host);
                 syncStatusBarHeight();
+                lastStatusIconsSignature = "";
+                syncNotifIslandBehavior();
+                syncBatteryIslandVisibility();
+                syncFilteredStatusIcons();
                 syncAutoCollapse(false);
                 if (cfg.islandAnimEnabled && hyperRoot != null) {
                     hyperRoot.animate().cancel();
@@ -1253,6 +1296,19 @@ public class StatusBarController {
         } else if (boundsChanged || (showingChanged && want3Row)) {
             updateThreeRowHorizontalGeometry();
             invalidateKeyguardMirror();
+        }
+
+        if (showingChanged) {
+            lastStatusIconsSignature = "";
+            syncNotifIslandBehavior();
+            syncBatteryIslandVisibility();
+            syncFilteredStatusIcons();
+            syncAutoCollapse(true);
+            invalidateKeyguardMirror();
+            // Follow-up syncs catch HyperOS IslandMonitor animations that finish 100-350ms after window attach
+            mainHandler.removeCallbacks(islandIconsPostSyncTask);
+            mainHandler.postDelayed(islandIconsPostSyncTask, 160L);
+            mainHandler.postDelayed(islandIconsPostSyncTask, 380L);
         }
     }
 
@@ -1351,6 +1407,38 @@ public class StatusBarController {
                         int want = isOnLockscreen() ? View.GONE : View.VISIBLE;
                         if (hyperRoot.getVisibility() != want) {
                             hyperRoot.setVisibility(want);
+                        }
+                    }
+                    // Lightweight guard (<0.01ms): stop HyperOS Folme/Island animations from shrinking or hiding notif icons
+                    if (islandCurrentlyShowing && cfg.islandKeepIcons) {
+                        if (stockNotifArea != null) {
+                            if (stockNotifArea.getVisibility() != View.VISIBLE) stockNotifArea.setVisibility(View.VISIBLE);
+                            if (stockNotifArea.getAlpha() < 0.99f) stockNotifArea.setAlpha(1f);
+                        }
+                        if (notifIconContainer != null) {
+                            boolean restored = false;
+                            if (notifIconContainer.getVisibility() != View.VISIBLE) {
+                                notifIconContainer.setVisibility(View.VISIBLE);
+                                restored = true;
+                            }
+                            if (notifIconContainer.getAlpha() < 0.99f) {
+                                notifIconContainer.setAlpha(1f);
+                                restored = true;
+                            }
+                            if (notifIconContainer.getScaleX() < 0.99f) notifIconContainer.setScaleX(1f);
+                            if (notifIconContainer.getScaleY() < 0.99f) notifIconContainer.setScaleY(1f);
+                            int nch = Math.min(5, notifIconContainer.getChildCount());
+                            for (int i = 0; i < nch; i++) {
+                                View ch = notifIconContainer.getChildAt(i);
+                                if (!(ch instanceof ImageView) || ((ImageView) ch).getDrawable() == null) continue;
+                                if (ch.getVisibility() != View.VISIBLE) { ch.setVisibility(View.VISIBLE); restored = true; }
+                                if (ch.getAlpha() < 0.99f) { ch.setAlpha(1f); restored = true; }
+                                if (ch.getScaleX() < 0.99f) { ch.setScaleX(1f); restored = true; }
+                                if (ch.getScaleY() < 0.99f) { ch.setScaleY(1f); restored = true; }
+                            }
+                            if (restored) {
+                                mainHandler.post(islandIconsPostSyncTask);
+                            }
                         }
                     }
                 }
@@ -1611,6 +1699,8 @@ public class StatusBarController {
         if (stockNotifArea == null) {
             stockNotifArea = findByIdName(root, "fullscreen_notification_icon_area");
         }
+        notifIconContainer = findNotificationIconContainer(stockNotifArea);
+        notifIslandReflectSearched = false;
 
         View si = findByIdName(root, "statusIcons");
         stockStatusIcons = (si instanceof ViewGroup) ? (ViewGroup) si : null;
@@ -1704,6 +1794,8 @@ public class StatusBarController {
         // Force status icons & notif area re-sync on explicit config reload
         lastStatusIconsSignature = "";
         lastNotifStyleSig = "";
+        syncNotifIslandBehavior();
+        syncBatteryIslandVisibility();
         syncFilteredStatusIcons();
         styleNotifArea();
         syncAutoCollapse(false);
@@ -2187,16 +2279,20 @@ public class StatusBarController {
 
     private boolean hasActiveNotifChildRecursive(View v, int depth) {
         if (v == null || depth > 4) return false;
+        boolean ignoreOsHide = islandCurrentlyShowing && cfg.islandKeepIcons;
         if (v instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) v;
             for (int i = 0; i < vg.getChildCount(); i++) {
                 View ch = vg.getChildAt(i);
-                if (ch == null || ch.getVisibility() != View.VISIBLE || ch.getAlpha() <= 0.05f) continue;
+                if (ch == null) continue;
+                if (!ignoreOsHide && (ch.getVisibility() != View.VISIBLE || ch.getAlpha() <= 0.05f)) continue;
                 if (ch instanceof ViewGroup) {
                     if (hasActiveNotifChildRecursive(ch, depth + 1)) return true;
                 } else {
-                    int visState = getIconVisibleStateRaw(ch);
-                    if (visState == 2) continue; // 2 == STATE_HIDDEN
+                    if (!ignoreOsHide) {
+                        int visState = getIconVisibleStateRaw(ch);
+                        if (visState == 2) continue; // 2 == STATE_HIDDEN
+                    }
                     if (ch instanceof ImageView) {
                         if (((ImageView) ch).getDrawable() != null) return true;
                     } else if (ch instanceof TextView) {
@@ -2275,7 +2371,7 @@ public class StatusBarController {
             case "mobile":
                 return true;
             case "battery":
-                return cfg.batteryShowIcon;
+                return cfg.batteryShowIcon && !isBatteryHiddenByIsland();
             default:
                 return false;
         }
@@ -2683,6 +2779,10 @@ public class StatusBarController {
         List<ImageView> activeSources = new ArrayList<>();
         StringBuilder sig = new StringBuilder();
         sig.append(iconH).append('|').append(gap).append('|').append(tint).append('|');
+        boolean recordBaseline = !islandCurrentlyShowing;
+        if (recordBaseline) {
+            activeSlotsBeforeIsland.clear();
+        }
 
         for (int i = 0; i < stockStatusIcons.getChildCount(); i++) {
             View child = stockStatusIcons.getChildAt(i);
@@ -2703,11 +2803,14 @@ public class StatusBarController {
             if (cfg.hideHeadset && (slot.contains("headset") || slot.contains("earphone"))) continue;
             if (cfg.hideMute && (slot.equals("mute") || slot.equals("volume") || slot.equals("zen"))) continue;
 
-            if (!isStatusIconActive(child)) continue;
+            if (!isStatusIconActiveForStatusBar(child, slot)) continue;
 
             Drawable d = ((ImageView) child).getDrawable();
             if (d == null) continue;
 
+            if (recordBaseline) {
+                activeSlotsBeforeIsland.add(slot);
+            }
             activeSources.add((ImageView) child);
             sig.append(slot).append(':').append(System.identityHashCode(d.getConstantState())).append(',');
             if (activeSources.size() >= 6) break;
@@ -2770,25 +2873,218 @@ public class StatusBarController {
 
     private boolean isStatusIconActive(View v) {
         if (v.getVisibility() != View.VISIBLE) return false;
+        return getIconVisibleStateRaw(v) == 0; // 0 == STATE_ICON, 2 == STATE_HIDDEN
+    }
+
+    /**
+     * Evaluates whether a stock status icon should appear on HyperStatusBar.
+     * When Dynamic Island is showing:
+     * - islandKeepIcons == true: reads the real StatusBarIcon.visible model flag so HyperOS's
+     *   RealContainerIslandMonitor (which sets visibleState=HIDDEN & alpha=0) cannot hide active icons,
+     *   while inactive system slots (StatusBarIcon.visible == false) stay cleanly excluded!
+     * - islandKeepIcons == false: follows HyperOS's stock auto-hiding (visibleState == 0 & alpha > 0.05).
+     */
+    private boolean isStatusIconActiveForStatusBar(View v, String slot) {
+        if (islandCurrentlyShowing && cfg.islandKeepIcons) {
+            Boolean modelVis = readStatusBarIconModelVisible(v);
+            if (modelVis != null) {
+                if (!modelVis) return false;
+                return v.getVisibility() != View.GONE || activeSlotsBeforeIsland.contains(slot);
+            }
+            return (v.getVisibility() == View.VISIBLE && getIconVisibleStateRaw(v) == 0)
+                || activeSlotsBeforeIsland.contains(slot);
+        }
+        if (v.getVisibility() != View.VISIBLE) return false;
+        if (v.getAlpha() <= 0.05f) return false;
+        return getIconVisibleStateRaw(v) == 0;
+    }
+
+    /** Reads StatusBarIconView.getStatusBarIcon().visible (cached once per class). */
+    private Boolean readStatusBarIconModelVisible(View v) {
         Class<?> cls = v.getClass();
         Method m;
-        if (visStateMethodCache.containsKey(cls)) {
-            m = visStateMethodCache.get(cls);
+        if (getStatusBarIconMethodCache.containsKey(cls)) {
+            m = getStatusBarIconMethodCache.get(cls);
         } else {
             try {
-                m = cls.getMethod("getVisibleState");
+                m = cls.getMethod("getStatusBarIcon");
             } catch (Throwable ignored) {
                 m = null;
             }
-            visStateMethodCache.put(cls, m);
+            getStatusBarIconMethodCache.put(cls, m);
         }
-        if (m == null) return true;
+        if (m == null) return null;
         try {
-            Object st = m.invoke(v);
-            if (st instanceof Integer && ((Integer) st) != 0) return false; // 0 == STATE_ICON, 2 == STATE_HIDDEN
+            Object icon = m.invoke(v);
+            if (icon == null) return Boolean.FALSE;
+            if (!statusBarIconVisibleFieldSearched) {
+                statusBarIconVisibleFieldSearched = true;
+                statusBarIconVisibleField = findFieldRecursive(icon.getClass(), "visible");
+                if (statusBarIconVisibleField != null) statusBarIconVisibleField.setAccessible(true);
+            }
+            if (statusBarIconVisibleField != null) {
+                return statusBarIconVisibleField.getBoolean(icon);
+            }
         } catch (Throwable ignored) {
         }
-        return true;
+        return null;
+    }
+
+    private void setIconVisibleStateRaw(View v, int state) {
+        Class<?> cls = v.getClass();
+        Method m;
+        if (setVisStateMethodCache.containsKey(cls)) {
+            m = setVisStateMethodCache.get(cls);
+        } else {
+            try {
+                m = cls.getMethod("setVisibleState", int.class, boolean.class);
+            } catch (Throwable ignored) {
+                m = null;
+            }
+            setVisStateMethodCache.put(cls, m);
+        }
+        if (m == null) return;
+        try {
+            m.invoke(v, state, false);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private ViewGroup findNotificationIconContainer(View root) {
+        if (root == null) return null;
+        if (root instanceof ViewGroup && root.getClass().getName().contains("NotificationIconContainer")) {
+            return (ViewGroup) root;
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) root;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                ViewGroup found = findNotificationIconContainer(vg.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private void ensureNotifIslandReflection() {
+        if (notifIslandReflectSearched || notifIconContainer == null) return;
+        notifIslandReflectSearched = true;
+        Class<?> nicCls = notifIconContainer.getClass();
+        notifInjectField = findFieldRecursive(nicCls, "mInject");
+        if (notifInjectField != null) notifInjectField.setAccessible(true);
+        notifActualLayoutWidthField = findFieldRecursive(nicCls, "mActualLayoutWidth");
+        if (notifActualLayoutWidthField != null) notifActualLayoutWidthField.setAccessible(true);
+        try { notifResetStatesMethod = nicCls.getMethod("resetViewStates"); } catch (Throwable ignored) {}
+        try { notifCalcXMethod = nicCls.getMethod("calculateIconXTranslations"); } catch (Throwable ignored) {}
+        try { notifApplyStatesMethod = nicCls.getMethod("applyIconStates"); } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Prevents HyperOS NotificationContainerIslandMonitor from collapsing/hiding notification icons
+     * when Dynamic Island appears and islandKeepIcons is enabled.
+     */
+    private void syncNotifIslandBehavior() {
+        if (stockNotifArea == null) return;
+        if (notifIconContainer == null) {
+            notifIconContainer = findNotificationIconContainer(stockNotifArea);
+        }
+        if (!islandCurrentlyShowing || !cfg.islandKeepIcons) return;
+
+        if (stockNotifArea.getVisibility() != View.VISIBLE) stockNotifArea.setVisibility(View.VISIBLE);
+        if (stockNotifArea.getAlpha() < 0.99f) stockNotifArea.setAlpha(1f);
+
+        if (notifIconContainer == null) return;
+        if (notifIconContainer.getVisibility() != View.VISIBLE) notifIconContainer.setVisibility(View.VISIBLE);
+        if (notifIconContainer.getAlpha() < 0.99f) notifIconContainer.setAlpha(1f);
+        if (notifIconContainer.getScaleX() < 0.99f) notifIconContainer.setScaleX(1f);
+        if (notifIconContainer.getScaleY() < 0.99f) notifIconContainer.setScaleY(1f);
+
+        ViewGroup.LayoutParams lp = notifIconContainer.getLayoutParams();
+        if (lp != null && lp.width >= 0 && lp.width < dpInt(48f)) {
+            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+            notifIconContainer.setLayoutParams(lp);
+        }
+
+        ensureNotifIslandReflection();
+        boolean needRecalc = false;
+        try {
+            if (notifInjectField != null) {
+                Object inject = notifInjectField.get(notifIconContainer);
+                if (inject != null) {
+                    if (notifInjectMonitorField == null) {
+                        notifInjectMonitorField = findFieldRecursive(inject.getClass(), "_islandMonitor");
+                        if (notifInjectMonitorField != null) notifInjectMonitorField.setAccessible(true);
+                    }
+                    Object monitor = notifInjectMonitorField != null ? notifInjectMonitorField.get(inject) : null;
+                    if (monitor != null) {
+                        if (notifMonitorShowingField == null) {
+                            notifMonitorShowingField = findFieldRecursive(monitor.getClass(), "islandShowing");
+                            if (notifMonitorShowingField != null) notifMonitorShowingField.setAccessible(true);
+                            notifMonitorWidthField = findFieldRecursive(monitor.getClass(), "islandWidth");
+                            if (notifMonitorWidthField != null) notifMonitorWidthField.setAccessible(true);
+                        }
+                        if (notifMonitorShowingField != null && notifMonitorShowingField.getBoolean(monitor)) {
+                            notifMonitorShowingField.setBoolean(monitor, false);
+                            needRecalc = true;
+                        }
+                        if (notifMonitorWidthField != null && notifMonitorWidthField.getInt(monitor) > 0) {
+                            notifMonitorWidthField.setInt(monitor, 0);
+                            needRecalc = true;
+                        }
+                    }
+                }
+            }
+            if (notifActualLayoutWidthField != null) {
+                int actW = notifActualLayoutWidthField.getInt(notifIconContainer);
+                if (actW >= 0) {
+                    notifActualLayoutWidthField.setInt(notifIconContainer, Integer.MIN_VALUE);
+                    needRecalc = true;
+                }
+            }
+            if (needRecalc) {
+                if (notifResetStatesMethod != null) notifResetStatesMethod.invoke(notifIconContainer);
+                if (notifCalcXMethod != null) notifCalcXMethod.invoke(notifIconContainer);
+                if (notifApplyStatesMethod != null) notifApplyStatesMethod.invoke(notifIconContainer);
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // Also ensure individual notification StatusBarIconViews weren't left faded/shrunk/hidden by Island animation
+        int shown = 0;
+        for (int i = 0; i < notifIconContainer.getChildCount() && shown < 5; i++) {
+            View ch = notifIconContainer.getChildAt(i);
+            if (!(ch instanceof ImageView) || ((ImageView) ch).getDrawable() == null) continue;
+            ch.animate().cancel();
+            if (ch.getVisibility() != View.VISIBLE) ch.setVisibility(View.VISIBLE);
+            if (ch.getAlpha() < 0.99f) ch.setAlpha(1f);
+            if (ch.getScaleX() < 0.99f) ch.setScaleX(1f);
+            if (ch.getScaleY() < 0.99f) ch.setScaleY(1f);
+            if (getIconVisibleStateRaw(ch) != 0) setIconVisibleStateRaw(ch, 0);
+            shown++;
+        }
+    }
+
+    private boolean isBatteryHiddenByIsland() {
+        if (!islandCurrentlyShowing || cfg.islandKeepIcons) return false;
+        if (stockBattery == null) return false;
+        return stockBattery.getVisibility() != View.VISIBLE || stockBattery.getAlpha() < 0.05f;
+    }
+
+    private void syncBatteryIslandVisibility() {
+        boolean hideBat = isBatteryHiddenByIsland();
+        boolean changed = false;
+        if (stockBatteryMirrorView != null) {
+            changed |= stockBatteryMirrorView.setHiddenByIsland(hideBat);
+        }
+        if (customBatteryView != null) {
+            int want = (cfg.batteryShowIcon && !hideBat) ? View.VISIBLE : View.GONE;
+            if (customBatteryView.getVisibility() != want) {
+                customBatteryView.setVisibility(want);
+                changed = true;
+            }
+        }
+        if (changed) {
+            invalidateKeyguardMirror();
+        }
     }
 
     private void styleNotifArea() {
