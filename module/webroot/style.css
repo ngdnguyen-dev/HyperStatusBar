@@ -403,6 +403,19 @@ input:checked + .slider:before { transform: translateX(22px); background: #26146
 }
 .toast.show { opacity: 1; }
 
+.weather-live-card {
+  display: flex; align-items: center; gap: 11px;
+  background: linear-gradient(135deg, rgba(41, 182, 246, 0.14), rgba(0, 230, 118, 0.08));
+  border: 1px solid rgba(41, 182, 246, 0.30);
+  border-radius: 12px; padding: 10px 12px; margin: 10px 0 4px;
+}
+.wl-icon {
+  font-size: 26px; line-height: 1; width: 34px; text-align: center; flex-shrink: 0;
+}
+.wl-info { flex: 1; min-width: 0; }
+.wl-main { font-size: 13.5px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wl-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
 @keyframes clkDown { 0% { opacity: 0; transform: translateY(-9px); } 100% { opacity: 1; transform: translateY(0); } }
 @keyframes clkUp { 0% { opacity: 0; transform: translateY(9px); } 100% { opacity: 1; transform: translateY(0); } }
 @keyframes clkFade { 0% { opacity: 0.15; } 100% { opacity: 1; } }

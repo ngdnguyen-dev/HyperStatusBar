@@ -143,8 +143,20 @@ public class Config {
 
     // Weather
     public boolean weatherShow = false;
+    public boolean weatherAutoSync = true;
+    public String weatherSource = "auto"; // auto, miui, online
+    public String weatherCity = "";
+    public double weatherLat = 0.0;
+    public double weatherLon = 0.0;
+    public String weatherCachedCity = "";
+    public String weatherUnit = "°C"; // °C, °, °F
+    public boolean weatherShowIcon = true;
+    public boolean weatherShowCondition = false;
+    public int weatherSyncIntervalMin = 30;
     public boolean weatherAnimEnabled = false;
-    public String weatherAnimStyle = "rain_clouds";
+    public String weatherAnimStyle = "auto"; // auto, sun, clear_night, partly_cloudy, clouds, rain_clouds, thunder, snow, fog
+    public int weatherAnimOpacity = 80; // 25..100
+    public int weatherAnimIntensity = 100; // 40..150
     public int weatherColor = 0xFFF44336;
     public int weatherSize = 11;
     public int weatherSpacing = 2;
@@ -380,8 +392,20 @@ public class Config {
             JSONObject wt = root.optJSONObject("weather");
             if (wt != null) {
                 c.weatherShow = wt.optBoolean("show", c.weatherShow);
+                c.weatherAutoSync = wt.optBoolean("autoSync", c.weatherAutoSync);
+                c.weatherSource = wt.optString("source", c.weatherSource);
+                c.weatherCity = wt.optString("city", c.weatherCity);
+                c.weatherLat = wt.optDouble("lat", c.weatherLat);
+                c.weatherLon = wt.optDouble("lon", c.weatherLon);
+                c.weatherCachedCity = wt.optString("cachedCity", c.weatherCachedCity);
+                c.weatherUnit = wt.optString("unit", c.weatherUnit);
+                c.weatherShowIcon = wt.optBoolean("showIcon", c.weatherShowIcon);
+                c.weatherShowCondition = wt.optBoolean("showCondition", c.weatherShowCondition);
+                c.weatherSyncIntervalMin = clamp(wt.optInt("syncIntervalMin", c.weatherSyncIntervalMin), 10, 180);
                 c.weatherAnimEnabled = wt.optBoolean("animEnabled", c.weatherAnimEnabled);
                 c.weatherAnimStyle = wt.optString("animStyle", c.weatherAnimStyle);
+                c.weatherAnimOpacity = clamp(wt.optInt("animOpacity", c.weatherAnimOpacity), 25, 100);
+                c.weatherAnimIntensity = clamp(wt.optInt("animIntensity", c.weatherAnimIntensity), 40, 150);
                 c.weatherColor = parseColor(wt.optString("color", ""), c.weatherColor);
                 c.weatherSize = clamp(wt.optInt("size", c.weatherSize), 7, 18);
                 c.weatherSpacing = clamp(wt.optInt("spacing", c.weatherSpacing), 0, 30);

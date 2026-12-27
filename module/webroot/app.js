@@ -78,7 +78,9 @@ const DEFAULT_CONFIG = {
     color: "#FF2196F3", upColor: "#00000000", downColor: "#00000000", intervalMs: 1000, hideZero: false, font: "default"
   },
   weather: {
-    show: false, animEnabled: false, animStyle: "rain_clouds",
+    show: false, autoSync: true, source: "auto", city: "", lat: 0, lon: 0, cachedCity: "",
+    unit: "°C", showIcon: true, showCondition: false, syncIntervalMin: 30,
+    animEnabled: false, animStyle: "auto", animOpacity: 80, animIntensity: 100,
     color: "#FFF44336", size: 11, spacing: 2, offsetY: 0, text: "24°C", icon: "", font: "default"
   },
   tempInfo: {
@@ -109,7 +111,7 @@ let pvLightMode = false;
 let pvHasNotif = true;
 let pvColonOn = true;
 let pvWeatherRaf = null;
-let pvParticles = [];
+let pvWeatherState = null;
 
 // Dữ liệu thực tế từ máy cho khung xem trước (cập nhật định kỳ khi chạy trong KSU)
 const liveStats = {
@@ -118,7 +120,19 @@ const liveStats = {
   batTemp: "38.2°C",
   cpuTemp: "54°",
   currentMa: "516mA",
-  watt: "2.0W"
+  watt: "2.0W",
+  weather: {
+    valid: false,
+    tempC: 24,
+    tempExactC: 24,
+    conditionType: "sun",
+    isNight: false,
+    city: "",
+    conditionTextVi: "Quang đãng",
+    iconEmoji: "☀️",
+    sourceName: "",
+    updatedAtMs: 0
+  }
 };
 
 function ksuExec(cmd) {
@@ -221,15 +235,16 @@ function scheduleLiveSync(silent = true, demoClock = false, delayMs = 90) {
   }
 }
 
-async function saveAndApply(silent = false, demoClock = false) {
+async function saveAndApply(silent = false, demoClock = false, refreshWeather = false) {
   const jsonStr = JSON.stringify(cfg, null, 2);
   const b64 = btoa(unescape(encodeURIComponent(jsonStr)));
   const extraDemo = demoClock ? " --ez demo_clock true" : "";
+  const extraWeather = refreshWeather ? " --ez refresh_weather true" : "";
   const cmd = [
     `mkdir -p /data/adb/hyperstatusbar`,
     `printf '%s' '${b64}' | base64 -d > "${CFG_PATH}"`,
     `chmod 0644 "${CFG_PATH}"`,
-    `am broadcast -a com.hyperstatusbar.RELOAD_CONFIG --es config_b64 "${b64}"${extraDemo} >/dev/null 2>&1`
+    `am broadcast -a com.hyperstatusbar.RELOAD_CONFIG --es config_b64 "${b64}"${extraDemo}${extraWeather} >/dev/null 2>&1`
   ].join(" && ");
   const res = await ksuExec(cmd);
   if (!silent) {
@@ -527,8 +542,20 @@ function renderSlotPreview(slot, baseTint) {
     case "weather": {
       if (!cfg.weather.show) return "";
       const col = argbToCss(cfg.weather.color, baseTint);
-      const txt = ((cfg.weather.icon || "") + " " + (cfg.weather.text || "24°C")).trim();
-      return `<span class="pv-item" style="font-size:${cfg.weather.size}px;color:${col};font-weight:700;">${txt}</span>`;
+      const dy = (cfg.weather.offsetY || 0) * 0.5;
+      let txt = "";
+      if (cfg.weather.autoSync && liveStats.weather.valid) {
+        const w = liveStats.weather;
+        const unit = cfg.weather.unit ?? "°C";
+        const tempStr = unit === "°F" ? (Math.round(w.tempExactC * 9 / 5 + 32) + "°F") : (w.tempC + unit);
+        const customIc = (cfg.weather.icon || "").trim();
+        const ic = customIc || (cfg.weather.showIcon !== false ? w.iconEmoji : "");
+        const cond = (cfg.weather.showCondition && w.conditionTextVi) ? (" " + w.conditionTextVi) : "";
+        txt = ((ic ? ic + " " : "") + tempStr + cond).trim();
+      } else {
+        txt = ((cfg.weather.icon || "") + " " + (cfg.weather.text || "24°C")).trim();
+      }
+      return `<span class="pv-item" style="font-size:${cfg.weather.size}px;color:${col};${fontStyleCss(cfg.weather.font)}transform:translateY(${dy}px);">${txt}</span>`;
     }
     case "notifications": {
       if (!pvHasNotif) return "";
@@ -787,51 +814,342 @@ function renderLivePreview() {
   else stopPreviewWeatherAnim();
 }
 
+function resolvePreviewWeatherStyle() {
+  const s = cfg.weather.animStyle || "auto";
+  if (s !== "auto") return s;
+  if (liveStats.weather && liveStats.weather.valid && liveStats.weather.conditionType) {
+    return liveStats.weather.conditionType;
+  }
+  const hr = new Date().getHours();
+  return (hr < 6 || hr >= 18) ? "clear_night" : "sun";
+}
+
+function initPreviewWeatherState(w, h) {
+  const mkCloud = (storm) => {
+    const oc = document.createElement("canvas");
+    oc.width = 160; oc.height = 72;
+    const g = oc.getContext("2d");
+    const puffs = [[38, 40, 30], [64, 30, 38], [90, 27, 41], [116, 35, 34], [134, 42, 26]];
+    puffs.forEach(([cx, cy, r]) => {
+      const grad = g.createRadialGradient(cx, cy - r * 0.14, 2, cx, cy, r);
+      if (storm) {
+        grad.addColorStop(0, "rgba(138,158,184,0.74)");
+        grad.addColorStop(0.52, "rgba(86,104,128,0.52)");
+        grad.addColorStop(1, "rgba(62,78,102,0)");
+      } else {
+        grad.addColorStop(0, "rgba(244,249,255,0.78)");
+        grad.addColorStop(0.52, "rgba(212,226,242,0.48)");
+        grad.addColorStop(1, "rgba(200,220,242,0)");
+      }
+      g.fillStyle = grad;
+      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill();
+    });
+    return oc;
+  };
+  const clouds = Array.from({ length: 7 }, (_, i) => {
+    const near = i >= 3;
+    const cw = h * (near ? (2.6 + Math.random() * 1.3) : (2.0 + Math.random() * 1.0));
+    const ch = cw * 0.43;
+    return {
+      x: (w / 7) * i + Math.random() * 20,
+      y: near ? (-ch * 0.22 + Math.random() * h * 0.14) : (-ch * 0.34 + Math.random() * h * 0.10),
+      w: cw, h: ch,
+      spd: near ? (10 + Math.random() * 7) : (5 + Math.random() * 4),
+      alpha: near ? (0.68 + Math.random() * 0.24) : (0.42 + Math.random() * 0.22),
+      phase: Math.random() * 6.28
+    };
+  });
+  const rain = Array.from({ length: 54 }, () => {
+    const d = 0.35 + Math.random() * 0.65;
+    return { x: Math.random() * w, y: Math.random() * h, v: 65 + d * 115, len: 4.5 + d * 6.5, d };
+  });
+  const snow = Array.from({ length: 42 }, () => {
+    const d = 0.35 + Math.random() * 0.65;
+    return { x: Math.random() * w, y: Math.random() * h, v: 11 + d * 20, r: 1.0 + d * 1.8, phase: Math.random() * 6.28, freq: 1.4 + Math.random() * 2.2, d };
+  });
+  const stars = Array.from({ length: 32 }, (_, i) => ({
+    x: (i + 0.2 + Math.random() * 0.6) * (w / 32),
+    y: 3 + Math.random() * (h * 0.78),
+    r: (i % 5 === 0) ? (1.1 + Math.random() * 0.5) : (0.55 + Math.random() * 0.5),
+    bright: i % 5 === 0,
+    phase: Math.random() * 6.28,
+    spd: 1.4 + Math.random() * 2.4
+  }));
+  const motes = Array.from({ length: 16 }, () => ({
+    x: Math.random() * w, y: Math.random() * h, vx: 5 + Math.random() * 8, r: 1.4 + Math.random() * 1.8, phase: Math.random() * 6.28
+  }));
+  return {
+    w, h, t: 0, lastTs: performance.now(),
+    lightCloud: mkCloud(false), stormCloud: mkCloud(true),
+    clouds, rain, snow, stars, motes, splashes: [],
+    meteor: { active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 0.6, cd: 2.5 },
+    bolt: { elapsed: -1, dur: 0.4, cd: 2.0, intensity: 0, pts: [], branch: [] }
+  };
+}
+
 function startPreviewWeatherAnim() {
   const cvs = document.getElementById("pvWeatherCanvas");
+  if (!cvs) return;
   const ctx = cvs.getContext("2d");
-  if (pvParticles.length === 0) {
-    for (let i = 0; i < 20; i++) {
-      pvParticles.push({ x: Math.random() * 360, y: Math.random() * 44, v: 0.7 + Math.random() * 1.4, r: 1 + Math.random() * 1.3 });
-    }
-  }
   if (pvWeatherRaf) return;
-  let shift = 0;
-  const tick = () => {
+
+  const tick = (now) => {
     if (!cfg.enabled || !cfg.weather.animEnabled) { stopPreviewWeatherAnim(); return; }
-    const w = cvs.width = cvs.offsetWidth || 360;
-    const h = cvs.height = cvs.offsetHeight || 44;
+    const w = cvs.offsetWidth || 360;
+    const h = cvs.offsetHeight || 44;
+    if (cvs.width !== w || cvs.height !== h || !pvWeatherState || pvWeatherState.w !== w || pvWeatherState.h !== h) {
+      cvs.width = w; cvs.height = h;
+      pvWeatherState = initPreviewWeatherState(w, h);
+    }
+    const S = pvWeatherState;
+    const dt = Math.min(0.05, Math.max(0.008, (now - S.lastTs) / 1000));
+    S.lastTs = now;
+    S.t += dt;
+
+    const style = resolvePreviewWeatherStyle();
+    const hr = new Date().getHours();
+    const isNight = style === "clear_night" || ((liveStats.weather.valid ? liveStats.weather.isNight : (hr < 6 || hr >= 18)) && style !== "sun");
+    const op = Math.max(0.2, Math.min(1.0, (cfg.weather.animOpacity ?? 80) / 100));
+    const inten = Math.max(0.4, Math.min(1.5, (cfg.weather.animIntensity ?? 100) / 100));
+
     ctx.clearRect(0, 0, w, h);
-    shift = (shift + 0.3) % w;
-    const st = cfg.weather.animStyle || "rain_clouds";
-    if (st === "sun") {
-      const g = ctx.createRadialGradient(w * 0.5, 0, 2, w * 0.5, 0, h * 2.2);
-      g.addColorStop(0, "rgba(255,213,79,0.45)");
-      g.addColorStop(1, "rgba(255,213,79,0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    } else {
-      ctx.fillStyle = "rgba(220,235,250,0.32)";
-      [0.25, 0.44, 0.55, 0.68].forEach((f, idx) => {
+
+    // 1) Top atmospheric sky wash
+    const washes = {
+      sun: ["rgba(255,196,72,0.34)", "rgba(255,224,130,0.11)"],
+      clear_night: ["rgba(18,32,74,0.46)", "rgba(30,52,108,0.18)"],
+      partly_cloudy: isNight ? ["rgba(24,42,82,0.38)", "rgba(38,60,104,0.13)"] : ["rgba(118,182,242,0.28)", "rgba(180,218,250,0.10)"],
+      clouds: isNight ? ["rgba(34,44,64,0.40)", "rgba(44,56,78,0.15)"] : ["rgba(128,152,182,0.32)", "rgba(156,178,204,0.11)"],
+      rain_clouds: ["rgba(28,44,70,0.46)", "rgba(46,70,104,0.18)"],
+      thunder: ["rgba(20,28,52,0.54)", "rgba(36,48,82,0.22)"],
+      snow: ["rgba(128,176,224,0.38)", "rgba(174,212,245,0.14)"],
+      fog: ["rgba(186,204,220,0.36)", "rgba(204,218,232,0.16)"]
+    };
+    const [wt, wm] = washes[style] || washes.sun;
+    const wg = ctx.createLinearGradient(0, 0, 0, h);
+    wg.addColorStop(0, wt); wg.addColorStop(0.56, wm); wg.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.save(); ctx.globalAlpha = op; ctx.fillStyle = wg; ctx.fillRect(0, 0, w, h); ctx.restore();
+
+    const drawClouds = (storm, alphaMul, density) => {
+      const spdMul = style === "thunder" ? 1.45 : (style === "rain_clouds" ? 1.2 : 0.85);
+      const img = storm ? S.stormCloud : S.lightCloud;
+      const cnt = Math.max(3, Math.min(S.clouds.length, Math.round(S.clouds.length * density)));
+      for (let i = 0; i < cnt; i++) {
+        const c = S.clouds[i];
+        c.x += c.spd * spdMul * dt;
+        if (c.x - c.w * 0.2 > w) c.x = -c.w * 1.05;
+        const bob = Math.sin(S.t * 0.55 + c.phase) * 1.4;
+        ctx.save();
+        ctx.globalAlpha = c.alpha * op * alphaMul;
+        ctx.drawImage(img, c.x, c.y + bob, c.w, c.h);
+        ctx.restore();
+      }
+    };
+
+    const drawRain = (heavy) => {
+      const cnt = Math.min(S.rain.length, Math.round((heavy ? 44 : 34) * inten));
+      const slant = heavy ? 0.26 : 0.19;
+      const spdMul = heavy ? 1.25 : 1.0;
+      const tCol = pvLightMode ? "58,126,202" : "165,216,250";
+      const hCol = pvLightMode ? "30,98,182" : "224,244,255";
+      ctx.lineCap = "round";
+      for (let i = 0; i < cnt; i++) {
+        const p = S.rain[i];
+        const dy = p.v * spdMul * dt;
+        p.y += dy; p.x += dy * slant;
+        if (p.y > h) {
+          if (p.d > 0.72 && Math.random() < 0.42 && S.splashes.length < 14) S.splashes.push({ x: p.x, age: 0 });
+          p.y = -p.len - Math.random() * h * 0.25;
+          p.x = Math.random() * (w + 24) - 18;
+        }
+        const len = p.len * (heavy ? 1.15 : 1.0), dx = len * slant;
+        ctx.lineWidth = 0.55 + p.d * 0.7;
+        ctx.strokeStyle = `rgba(${tCol},${((0.30 + p.d * 0.30) * op).toFixed(2)})`;
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + dx * 0.55, p.y + len * 0.55); ctx.stroke();
+        ctx.strokeStyle = `rgba(${hCol},${((0.50 + p.d * 0.44) * op).toFixed(2)})`;
+        ctx.beginPath(); ctx.moveTo(p.x + dx * 0.55, p.y + len * 0.55); ctx.lineTo(p.x + dx, p.y + len); ctx.stroke();
+      }
+      ctx.lineWidth = 0.8;
+      S.splashes = S.splashes.filter(sp => {
+        sp.age += dt * 4.2;
+        if (sp.age >= 1) return false;
+        ctx.strokeStyle = `rgba(${hCol},${(0.55 * op * (1 - sp.age)).toFixed(2)})`;
         ctx.beginPath();
-        ctx.arc(((w * f + shift * 0.2) % w), h * 0.15, h * (0.42 + (idx % 2) * 0.15), 0, Math.PI * 2);
-        ctx.fill();
+        ctx.ellipse(sp.x, h - 1.5, 1.5 + sp.age * 5.2, 0.7 + sp.age * 1.4, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        return true;
       });
-      if (st !== "clouds") {
-        pvParticles.forEach(p => {
-          p.y += st === "snow" ? p.v * 0.45 : p.v;
-          if (p.y > h) { p.y = -2; p.x = Math.random() * w; }
-          if (st === "snow") {
-            ctx.fillStyle = "rgba(255,255,255,0.85)";
-            ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
-          } else {
-            ctx.strokeStyle = "rgba(179,229,252,0.75)";
-            ctx.lineWidth = 1;
-            ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 1.5, p.y + 5); ctx.stroke();
+    };
+
+    const drawSunHalo = (aMul) => {
+      const sx = w * 0.64, sy = -h * 0.14;
+      const g = ctx.createRadialGradient(sx, sy, 2, sx, sy, Math.max(h * 2.5, w * 0.34));
+      g.addColorStop(0, `rgba(255,216,102,${(0.55 * op * aMul).toFixed(2)})`);
+      g.addColorStop(0.35, `rgba(255,190,74,${(0.26 * op * aMul).toFixed(2)})`);
+      g.addColorStop(1, "rgba(255,213,79,0)");
+      ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    };
+
+    const drawMoonHalo = (aMul) => {
+      const mx = w * 0.36, my = h * 0.2;
+      const g = ctx.createRadialGradient(mx, my, 1, mx, my, h * 1.85);
+      g.addColorStop(0, `rgba(218,236,255,${(0.48 * op * aMul).toFixed(2)})`);
+      g.addColorStop(0.45, `rgba(130,178,245,${(0.18 * op * aMul).toFixed(2)})`);
+      g.addColorStop(1, "rgba(100,149,237,0)");
+      ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    };
+
+    if (style === "sun") {
+      const pulse = 0.90 + 0.10 * Math.sin(S.t * 1.15);
+      drawSunHalo(pulse);
+      const sx = w * 0.64, sy = -h * 0.14;
+      for (let i = 0; i < 5; i++) {
+        const deg = 112 + i * 16 + Math.sin(S.t * 0.42 + i * 1.3) * 4.5;
+        const sp = 4.2 + (i % 2) * 1.8, len = h * 2.4;
+        const r1 = (deg - sp) * Math.PI / 180, r2 = (deg + sp) * Math.PI / 180;
+        const rw = 0.55 + 0.45 * Math.sin(S.t * 0.9 + i * 1.6);
+        ctx.fillStyle = `rgba(255,232,148,${(0.13 * op * rw * Math.min(1.25, inten)).toFixed(3)})`;
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(r1) * len, sy + Math.sin(r1) * len); ctx.lineTo(sx + Math.cos(r2) * len, sy + Math.sin(r2) * len); ctx.closePath(); ctx.fill();
+      }
+      const mc = Math.min(S.motes.length, Math.round(11 * inten));
+      for (let i = 0; i < mc; i++) {
+        const m = S.motes[i];
+        m.x += m.vx * dt; m.y += Math.sin(S.t * 1.1 + m.phase) * 2.4 * dt;
+        if (m.x > w + 6) { m.x = -6; m.y = 3 + Math.random() * (h - 6); }
+        const sh = 0.45 + 0.55 * Math.sin(S.t * 1.7 + m.phase);
+        const mg = ctx.createRadialGradient(m.x, m.y, 0.2, m.x, m.y, m.r * 2.2);
+        mg.addColorStop(0, `rgba(255,248,215,${(0.45 * op * sh).toFixed(2)})`);
+        mg.addColorStop(1, "rgba(255,248,215,0)");
+        ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(m.x, m.y, m.r * 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (style === "clear_night") {
+      drawMoonHalo(0.75);
+      const sc = Math.min(S.stars.length, Math.round(26 * inten));
+      for (let i = 0; i < sc; i++) {
+        const st = S.stars[i];
+        const tw = 0.30 + 0.70 * (0.5 + 0.5 * Math.sin(S.t * st.spd + st.phase));
+        const a = (st.bright ? 0.92 : 0.65) * op * tw;
+        if (st.bright) {
+          ctx.strokeStyle = `rgba(224,240,255,${(a * 0.72).toFixed(2)})`;
+          ctx.lineWidth = 0.7;
+          const arm = st.r * 2.4 * (0.7 + 0.3 * tw);
+          ctx.beginPath(); ctx.moveTo(st.x - arm, st.y); ctx.lineTo(st.x + arm, st.y); ctx.moveTo(st.x, st.y - arm); ctx.lineTo(st.x, st.y + arm); ctx.stroke();
+        }
+        ctx.fillStyle = `rgba(238,246,255,${a.toFixed(2)})`;
+        ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2); ctx.fill();
+      }
+      const M = S.meteor;
+      if (M.active) {
+        M.life += dt; M.x += M.vx * dt; M.y += M.vy * dt;
+        const prog = M.life / M.maxLife;
+        if (prog >= 1 || M.x > w + 25) { M.active = false; M.cd = 4.5 + Math.random() * 5.5; }
+        else {
+          const env = prog < 0.25 ? (prog / 0.25) : (1 - (prog - 0.25) / 0.75);
+          const norm = Math.hypot(M.vx, M.vy) || 1;
+          const dx = (M.vx / norm) * 28, dy = (M.vy / norm) * 28;
+          const mg = ctx.createLinearGradient(M.x, M.y, M.x - dx, M.y - dy);
+          mg.addColorStop(0, `rgba(235,248,255,${(0.95 * op * env).toFixed(2)})`);
+          mg.addColorStop(1, "rgba(160,212,255,0)");
+          ctx.strokeStyle = mg; ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(M.x, M.y); ctx.lineTo(M.x - dx, M.y - dy); ctx.stroke();
+        }
+      } else {
+        M.cd -= dt;
+        if (M.cd <= 0) {
+          M.active = true; M.life = 0; M.maxLife = 0.55 + Math.random() * 0.25;
+          M.x = w * (0.15 + Math.random() * 0.5); M.y = h * (0.08 + Math.random() * 0.22);
+          M.vx = 180 + Math.random() * 80; M.vy = 42 + Math.random() * 24;
+        }
+      }
+    } else if (style === "partly_cloudy") {
+      if (isNight) {
+        drawMoonHalo(0.75);
+        for (let i = 0; i < Math.min(14, Math.round(12 * inten)); i++) {
+          const st = S.stars[i];
+          const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(S.t * st.spd + st.phase));
+          ctx.fillStyle = `rgba(225,240,255,${(0.62 * op * tw).toFixed(2)})`;
+          ctx.beginPath(); ctx.arc(st.x, st.y, st.r * 0.9, 0, Math.PI * 2); ctx.fill();
+        }
+        drawClouds(false, 0.68, 0.72);
+      } else {
+        drawSunHalo(0.82);
+        drawClouds(false, 0.80, 0.80);
+      }
+    } else if (style === "clouds") {
+      drawClouds(false, 0.92, 1.0);
+    } else if (style === "rain_clouds") {
+      drawClouds(true, 0.95, 0.92);
+      drawRain(false);
+    } else if (style === "thunder") {
+      drawClouds(true, 1.0, 1.0);
+      const B = S.bolt;
+      if (B.elapsed >= 0) {
+        B.elapsed += dt;
+        const p = B.elapsed / B.dur;
+        if (p >= 1) { B.elapsed = -1; B.intensity = 0; B.cd = 3.5 + Math.random() * 4.5; }
+        else if (p < 0.16) B.intensity = (p / 0.16) * 0.72;
+        else if (p < 0.30) B.intensity = 0.24;
+        else if (p < 0.48) B.intensity = 1.0;
+        else { const f = 1 - (p - 0.48) / 0.52; B.intensity = f * f; }
+      } else {
+        B.cd -= dt;
+        if (B.cd <= 0) {
+          B.elapsed = 0; B.dur = 0.34 + Math.random() * 0.16;
+          let bx = Math.random() > 0.5 ? w * (0.60 + Math.random() * 0.28) : w * (0.12 + Math.random() * 0.28);
+          B.pts = [[bx, 0]]; B.branch = [];
+          for (let i = 1; i <= 5; i++) {
+            bx += (Math.random() - 0.45) * 12;
+            const by = h * 0.94 * (i / 5);
+            B.pts.push([bx, by]);
+            if (i === 2) {
+              const dir = Math.random() > 0.5 ? 1 : -1;
+              B.branch = [[bx, by], [bx + dir * 7, by + h * 0.20], [bx + dir * 12, by + h * 0.38]];
+            }
           }
-        });
+        }
+      }
+      if (B.intensity > 0.01 && B.pts.length > 1) {
+        ctx.fillStyle = `rgba(212,228,255,${(0.36 * op * B.intensity).toFixed(2)})`;
+        ctx.fillRect(0, 0, w, h);
+        const trace = (arr) => { ctx.beginPath(); ctx.moveTo(arr[0][0], arr[0][1]); for (let i = 1; i < arr.length; i++) ctx.lineTo(arr[i][0], arr[i][1]); ctx.stroke(); };
+        ctx.lineCap = "round"; ctx.lineJoin = "round";
+        ctx.strokeStyle = `rgba(130,195,255,${(0.55 * op * B.intensity).toFixed(2)})`; ctx.lineWidth = 4.0; trace(B.pts);
+        if (B.branch.length) { ctx.lineWidth = 2.4; trace(B.branch); }
+        ctx.strokeStyle = `rgba(255,255,255,${(0.96 * op * B.intensity).toFixed(2)})`; ctx.lineWidth = 1.4; trace(B.pts);
+        if (B.branch.length) { ctx.lineWidth = 0.9; trace(B.branch); }
+      }
+      drawRain(true);
+    } else if (style === "snow") {
+      drawClouds(false, 0.62, 0.75);
+      const cnt = Math.min(S.snow.length, Math.round(30 * inten));
+      for (let i = 0; i < cnt; i++) {
+        const f = S.snow[i];
+        f.y += f.v * dt; f.x += Math.sin(S.t * f.freq + f.phase) * 11 * f.d * dt;
+        if (f.y > h + f.r) { f.y = -f.r * 2; f.x = Math.random() * w; }
+        if (f.x > w + f.r) f.x -= (w + f.r * 2);
+        if (f.x < -f.r) f.x += (w + f.r * 2);
+        const gr = f.r * 2.1;
+        const sg = ctx.createRadialGradient(f.x, f.y, 0.2, f.x, f.y, gr);
+        sg.addColorStop(0, `rgba(255,255,255,${((0.55 + f.d * 0.42) * op).toFixed(2)})`);
+        sg.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(f.x, f.y, gr, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (style === "fog") {
+      for (let i = 0; i < 3; i++) {
+        const sh = ((S.t * (10 + i * 6) * (i % 2 === 0 ? 1 : -0.75)) % w + w) % w;
+        const pulse = 0.72 + 0.28 * Math.sin(S.t * 0.65 + i * 2.1);
+        const top = h * (0.04 + i * 0.24), bh = h * 0.56;
+        const fg = ctx.createLinearGradient(-w + sh, 0, w + sh, 0);
+        const a = (0.36 - i * 0.05) * op * pulse * Math.min(1.3, inten);
+        fg.addColorStop(0, "rgba(220,232,242,0)");
+        fg.addColorStop(0.25, `rgba(228,239,248,${a.toFixed(2)})`);
+        fg.addColorStop(0.5, `rgba(242,248,252,${(a * 1.2).toFixed(2)})`);
+        fg.addColorStop(0.75, `rgba(220,232,242,${a.toFixed(2)})`);
+        fg.addColorStop(1, "rgba(220,232,242,0)");
+        ctx.fillStyle = fg; ctx.fillRect(0, top, w, bh);
       }
     }
+
     pvWeatherRaf = requestAnimationFrame(tick);
   };
   pvWeatherRaf = requestAnimationFrame(tick);
@@ -978,6 +1296,7 @@ function navigate(pageId) {
   document.getElementById("btnBack").classList.toggle("hidden", pageId === "home");
   window.scrollTo(0, 0);
   if (pageId === "other") loadSystemStates();
+  if (pageId === "weather") pollSyncedWeather();
 }
 
 // ==================== BỘ CHỌN MÀU ARGB ====================
@@ -1088,6 +1407,74 @@ async function pollRealDeviceStats() {
     if (volt > 0 && curr > 0) liveStats.watt = ((curr * volt) / 1000).toFixed(1) + "W";
     renderLivePreview();
   }
+  await pollSyncedWeather();
+}
+
+function renderWeatherLiveCard() {
+  const icEl = document.getElementById("wlIcon");
+  const mainEl = document.getElementById("wlMain");
+  const subEl = document.getElementById("wlSub");
+  if (!icEl || !mainEl || !subEl) return;
+  const w = liveStats.weather;
+  if (w && w.valid) {
+    icEl.textContent = w.iconEmoji || "🌤️";
+    const unit = cfg.weather.unit ?? "°C";
+    const tStr = unit === "°F" ? (Math.round(w.tempExactC * 9 / 5 + 32) + "°F") : (w.tempC + unit);
+    const cityPart = w.city ? `${w.city} • ` : "";
+    mainEl.textContent = `${cityPart}${tStr} • ${w.conditionTextVi || "Quang đãng"}`;
+    const mins = w.updatedAtMs ? Math.max(0, Math.round((Date.now() - w.updatedAtMs) / 60000)) : 0;
+    const ageStr = mins === 0 ? "vừa cập nhật" : `${mins} phút trước`;
+    subEl.textContent = `Nguồn: ${w.sourceName || "Tự động"} • ${w.isNight ? "Ban đêm" : "Ban ngày"} • ${ageStr}`;
+  } else {
+    icEl.textContent = "🌤️";
+    mainEl.textContent = "Chưa có dữ liệu đồng bộ";
+    subEl.textContent = "Nhấn Đồng bộ để lấy thời tiết chuẩn vị trí thật";
+  }
+}
+
+async function syncHyperOsCoordsIntoConfig() {
+  const res = await ksuExec(`cat /data/user/0/com.miui.weather2/files/loc.json 2>/dev/null`);
+  if (res.errno === 0 && res.stdout && res.stdout.includes("latitude")) {
+    try {
+      const loc = JSON.parse(res.stdout.trim());
+      if (loc.latitude && loc.longitude) {
+        cfg.weather.lat = Number(loc.latitude);
+        cfg.weather.lon = Number(loc.longitude);
+        return true;
+      }
+    } catch (_) {}
+  }
+  const xml = await ksuExec(`cat /data/user_de/0/com.miui.weather2/shared_prefs/com.miui.weather2_preferences.xml 2>/dev/null`);
+  if (xml.errno === 0 && xml.stdout) {
+    const latM = xml.stdout.match(/name="location_latitude">([^<]+)</);
+    const lonM = xml.stdout.match(/name="location_longitude">([^<]+)</);
+    if (latM && lonM) {
+      const lat = parseFloat(latM[1]), lon = parseFloat(lonM[1]);
+      if (!isNaN(lat) && !isNaN(lon) && Math.abs(lat) > 0.001) {
+        cfg.weather.lat = lat;
+        cfg.weather.lon = lon;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+async function pollSyncedWeather() {
+  const res = await ksuExec(`cat /data/user_de/0/com.android.systemui/cache/hyperstatusbar_weather.json 2>/dev/null || cat /data/user/0/com.android.systemui/cache/hyperstatusbar_weather.json 2>/dev/null`);
+  if (res.errno === 0 && res.stdout && res.stdout.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(res.stdout.trim());
+      if (parsed && parsed.valid) {
+        Object.assign(liveStats.weather, parsed);
+        renderWeatherLiveCard();
+        renderLivePreview();
+        return true;
+      }
+    } catch (_) {}
+  }
+  renderWeatherLiveCard();
+  return false;
 }
 
 async function loadSystemStates() {
@@ -1139,7 +1526,7 @@ function bindAll() {
     const p = el.dataset.path;
     const ev = (el.type === "range" || el.type === "text") ? "input" : "change";
     el.addEventListener(ev, () => {
-      let val = el.type === "checkbox" ? el.checked : (el.type === "range" ? Number(el.value) : el.value);
+      let val = el.type === "checkbox" ? el.checked : ((el.type === "range" || el.dataset.num === "1") ? Number(el.value) : el.value);
       setPath(cfg, p, val);
       // Sync any duplicate controls sharing the same data-path (e.g. Home + Subpage quick toggle)
       document.querySelectorAll(`[data-path="${p}"]`).forEach((other) => {
@@ -1152,7 +1539,13 @@ function bindAll() {
       });
       const isSliderOrText = (el.type === "range" || el.type === "text");
       const demoClock = (p === "clock.digitsAnim");
+      const refreshWeather = (p === "weather.source" || p === "weather.autoSync" || p === "weather.city");
+      if (p === "weather.unit") renderWeatherLiveCard();
       scheduleLiveSync(true, demoClock, isSliderOrText ? 90 : 0);
+      if (refreshWeather) {
+        clearTimeout(window._wpoll);
+        window._wpoll = setTimeout(() => pollSyncedWeather(), 1600);
+      }
     });
   });
 
@@ -1210,17 +1603,33 @@ function bindAll() {
     showToast("Đang khởi động lại SystemUI...");
   };
 
-  document.getElementById("btnFetchWeather").onclick = async () => {
-    showToast("Đang lấy nhiệt độ thời tiết...");
-    const res = await ksuExec("curl -s --max-time 5 'https://wttr.in/?format=%t' 2>/dev/null");
-    const txt = (res.stdout || "").trim().replace("+", "");
-    if (txt && txt.includes("°")) {
-      cfg.weather.text = txt;
+  document.querySelectorAll("[data-wcity]").forEach((btn) => {
+    btn.onclick = async () => {
+      cfg.weather.city = btn.dataset.wcity;
+      if (!cfg.weather.city) await syncHyperOsCoordsIntoConfig();
       renderAll();
-      scheduleLiveSync(false);
-    } else {
-      showToast("Không lấy được nhiệt độ (kiểm tra kết nối mạng)");
-    }
+      await saveAndApply(true, false, true);
+      showToast(cfg.weather.city ? `Đang đồng bộ thời tiết ${cfg.weather.city}...` : "Đang đồng bộ theo vị trí tự động...");
+      setTimeout(() => pollSyncedWeather(), 1600);
+    };
+  });
+
+  document.getElementById("btnFetchWeather").onclick = async () => {
+    showToast("Đang đồng bộ thời tiết thực tế...");
+    await syncHyperOsCoordsIntoConfig();
+    cfg.weather.autoSync = true;
+    await saveAndApply(true, false, true);
+    setTimeout(async () => {
+      const ok = await pollSyncedWeather();
+      if (ok && liveStats.weather.valid) {
+        const w = liveStats.weather;
+        cfg.weather.text = w.tempC + (cfg.weather.unit || "°C");
+        renderAll();
+        showToast(`Đã đồng bộ: ${w.iconEmoji} ${w.tempC}°C (${w.conditionTextVi}) — ${w.sourceName}`);
+      } else {
+        showToast("Đang chờ phản hồi mạng/HyperOS, thử lại sau vài giây");
+      }
+    }, 1800);
   };
 
   document.querySelectorAll("[data-hz]").forEach((btn) => {
@@ -1321,6 +1730,7 @@ async function loadConfig() {
       cfg = deepMerge(structuredClone(DEFAULT_CONFIG), parsed);
     } catch (_) {}
   }
+  await syncHyperOsCoordsIntoConfig();
   renderAll();
   pollRealDeviceStats();
 }

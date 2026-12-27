@@ -1,7 +1,7 @@
 id=hyperstatusbar
 name=HyperStatusBar (Không cần LSPosed)
-version=v2.6.1
-versionCode=261
+version=v2.7.0
+versionCode=270
 author=ngdnguyen-dev
-description=Tuỳ biến thanh trạng thái HyperOS không cần LSPosed: tự động thu gọn 1↔2 hàng thông minh khi trống thông báo/dòng dưới, tối ưu tối đa 120Hz (0ms IPC luồng chính, tự ngủ tắt màn & game toàn màn hình), đồng bộ Màn khoá & Control Center, WebUI tiếng Việt 1:1.
+description=Tuỳ biến thanh trạng thái HyperOS không cần LSPosed: tự động đồng bộ thời tiết thật & hiệu ứng thời tiết chân thực (mây đa tầng, mưa bắn nước, sấm sét, sao băng đêm quang, tia nắng, tuyết, sương mù), thu gọn 1↔2 hàng thông minh, tối ưu 120Hz, WebUI tiếng Việt 1:1.
 updateJson=https://raw.githubusercontent.com/ngdnguyen-dev/HyperStatusBar/main/update.json

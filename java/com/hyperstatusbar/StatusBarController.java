@@ -48,6 +48,7 @@ import java.util.Map;
 public class StatusBarController {
     private static final String TAG = "HyperStatusBar";
     public static final String ACTION_RELOAD = "com.hyperstatusbar.RELOAD_CONFIG";
+    public static final String ACTION_REFRESH_WEATHER = "com.hyperstatusbar.REFRESH_WEATHER";
     private static final String SHARED_CONFIG_FILE = "/data/local/tmp/hyperstatusbar_config.json";
     private static final String OVERLAY_TAG = "hyperstatusbar_root_overlay";
     private static final String BATBAR_TAG = "hyperstatusbar_battery_bar";
@@ -116,6 +117,7 @@ public class StatusBarController {
     private StockBatteryMirrorView stockBatteryMirrorView;
     private BatteryBarView batteryBarView;
     private WeatherAnimView weatherAnimView;
+    private WeatherSyncManager weatherSyncManager;
     private SignalMonitor signalMonitor;
 
     // Stock views inside MiuiPhoneStatusBarView
@@ -224,6 +226,12 @@ public class StatusBarController {
             batteryBarView.setOnFrameCallback(this::invalidateKeyguardMirror);
             weatherAnimView = new WeatherAnimView(app, mainHandler);
             weatherAnimView.setOnFrameCallback(this::invalidateKeyguardMirror);
+            weatherSyncManager = new WeatherSyncManager(app, mainHandler, bgHandler, data -> {
+                if (widgets != null) widgets.setLiveWeather(data);
+                if (weatherAnimView != null) weatherAnimView.setLiveWeather(data.conditionType, data.isNight);
+                syncAutoCollapse(true);
+                invalidateKeyguardMirror();
+            });
             filteredStatusIconsBox = makeRowBox(Gravity.CENTER_VERTICAL);
             filteredStatusIconsBox.setClipChildren(false);
             filteredStatusIconsBox.setClipToPadding(false);
@@ -232,6 +240,8 @@ public class StatusBarController {
                 invalidateKeyguardMirror();
             });
             widgets.start();
+            weatherSyncManager.applyConfig(cfg);
+            weatherSyncManager.start();
             signalMonitor.start();
             customWifiView.startMonitoring(mainHandler, bgHandler);
             ensureAttached();
@@ -245,9 +255,14 @@ public class StatusBarController {
 
     private void registerReceivers() {
         IntentFilter reloadFilter = new IntentFilter(ACTION_RELOAD);
+        reloadFilter.addAction(ACTION_REFRESH_WEATHER);
         BroadcastReceiver reloadReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                if (intent != null && ACTION_REFRESH_WEATHER.equals(intent.getAction())) {
+                    if (weatherSyncManager != null) weatherSyncManager.forceRefreshNow();
+                    return;
+                }
                 String json = null;
                 String b64 = intent.getStringExtra("config_b64");
                 if (b64 != null && !b64.isEmpty()) {
@@ -264,14 +279,22 @@ public class StatusBarController {
                     String path = intent.getStringExtra("config_path");
                     json = readFileText(path != null && !path.isEmpty() ? path : SHARED_CONFIG_FILE);
                 }
+                String miuiLoc = intent.getStringExtra("miui_loc");
+                if (miuiLoc != null && !miuiLoc.isEmpty() && weatherSyncManager != null) {
+                    weatherSyncManager.setBootFallbackLocationJson(miuiLoc);
+                }
                 if (json != null && !json.isEmpty()) {
                     Log.i(TAG, "Live config reload (" + json.length() + " bytes)");
                     cfg = Config.fromJson(json);
                     boolean demoClock = intent.getBooleanExtra("demo_clock", false);
+                    boolean refreshWeather = intent.getBooleanExtra("refresh_weather", false);
                     mainHandler.post(() -> {
                         applyAll();
                         if (demoClock && widgets != null) {
                             widgets.triggerClockDemoAnim();
+                        }
+                        if (refreshWeather && weatherSyncManager != null) {
+                            weatherSyncManager.forceRefreshNow();
                         }
                     });
                 }
@@ -356,6 +379,7 @@ public class StatusBarController {
         immersivePaused = true;
         mainHandler.removeCallbacks(resumeVisualAnimTask);
         if (widgets != null) widgets.pauseForScreenOff();
+        if (weatherSyncManager != null) weatherSyncManager.pauseForScreenOff();
         if (signalMonitor != null) signalMonitor.pauseForScreenOff();
         if (weatherAnimView != null) weatherAnimView.setScreenOn(false);
         if (batteryBarView != null) batteryBarView.setScreenOn(false);
@@ -367,6 +391,7 @@ public class StatusBarController {
         hiddenTickCount = 0;
         if (!screenOn) return;
         if (widgets != null) widgets.resumeForScreenOn();
+        if (weatherSyncManager != null) weatherSyncManager.resumeForScreenOn();
         if (stockBatteryMirrorView != null) stockBatteryMirrorView.refresh();
         mainHandler.postDelayed(resumeVisualAnimTask, 120L);
         if (signalMonitor != null) signalMonitor.resumeForScreenOn(200L);
@@ -380,6 +405,7 @@ public class StatusBarController {
         mainHandler.removeCallbacks(watcherTask);
         mainHandler.removeCallbacks(resumeVisualAnimTask);
         if (widgets != null) widgets.pauseForScreenOff();
+        if (weatherSyncManager != null) weatherSyncManager.pauseForScreenOff();
         if (signalMonitor != null) signalMonitor.pauseForScreenOff();
         if (weatherAnimView != null) weatherAnimView.setScreenOn(false);
         if (batteryBarView != null) batteryBarView.setScreenOn(false);
@@ -406,8 +432,9 @@ public class StatusBarController {
         // Step 2 (T+140ms): resume charging pulse / weather animations past initial 120Hz wake frames
         mainHandler.postDelayed(resumeVisualAnimTask, 140L);
 
-        // Step 3 (T+260ms): resume off-main-thread telephony & wifi sync past unlock burst
+        // Step 3 (T+260ms): resume off-main-thread telephony, wifi & weather sync past unlock burst
         if (signalMonitor != null) signalMonitor.resumeForScreenOn(260L);
+        if (weatherSyncManager != null) weatherSyncManager.resumeForScreenOn();
         if (customWifiView != null) {
             mainHandler.postDelayed(() -> {
                 if (screenOn && !immersivePaused) customWifiView.pollWifiAsync();
@@ -1300,6 +1327,7 @@ public class StatusBarController {
 
         // Apply all custom widget configs
         widgets.applyConfig(cfg);
+        if (weatherSyncManager != null) weatherSyncManager.applyConfig(cfg);
         dualSignalView.applyConfig(cfg);
         customWifiView.applyConfig(cfg);
         customWifiView.pollWifiAsync();
@@ -1337,7 +1365,7 @@ public class StatusBarController {
         View existing = host.findViewWithTag(WEATHER_ANIM_TAG);
         if (existing == null) {
             weatherAnimView.setTag(WEATHER_ANIM_TAG);
-            host.addView(weatherAnimView, new FrameLayout.LayoutParams(
+            host.addView(weatherAnimView, 0, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             ));
@@ -2233,6 +2261,9 @@ public class StatusBarController {
             weatherAnimView.stop();
             detachFromParent(weatherAnimView);
         }
+        if (weatherSyncManager != null) {
+            weatherSyncManager.pauseForScreenOff();
+        }
         if (batteryBarView != null) {
             detachFromParent(batteryBarView);
         }
@@ -2283,10 +2314,12 @@ public class StatusBarController {
         }
         if (detected != lastDetectedTint) {
             lastDetectedTint = detected;
+            boolean lightBg = Color.luminance(detected) < 0.45f;
             if (widgets != null) widgets.setTintColor(detected);
             if (dualSignalView != null) dualSignalView.setTintColor(detected);
             if (customWifiView != null) customWifiView.setTintColor(detected);
             if (customBatteryView != null) customBatteryView.setTintColor(detected);
+            if (weatherAnimView != null) weatherAnimView.setLightBackground(lightBg);
             if (stockBatteryMirrorView != null) stockBatteryMirrorView.refresh();
             syncFilteredStatusIcons();
             invalidateKeyguardMirror();

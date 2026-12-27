@@ -1,5 +1,22 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v2.7.0 (2026-12-27)
+### Tự động đồng bộ thời tiết thật & Hiệu ứng thời tiết chân thực
+- **Tự động đồng bộ thời tiết chuẩn 3 tầng (`WeatherSyncManager`)** chạy hoàn toàn trên luồng nền `HyperSB-IO` (0ms giật luồng chính, tự ngủ 0% pin khi tắt màn hình / chơi game toàn màn hình):
+  1. **Thời tiết HyperOS gốc (`content://weather/actualWeatherData*`)**: đọc trực tiếp dữ liệu từ app Thời tiết Xiaomi (0 tốn mạng, khớp 100% thành phố, nhiệt độ, trạng thái & giờ bình minh/hoàng hôn ngày-đêm), lắng nghe tự động qua `ContentObserver`.
+  2. **Open-Meteo chính xác theo toạ độ**: hỗ trợ nhập **Thành phố tuỳ chọn** (Hà Nội, TP.HCM, Đà Nẵng...) hoặc dùng toạ độ GPS chính xác từ thiết bị/HyperOS (không còn bị lệch tỉnh do IP nhà mạng Việt Nam!).
+  3. **Tự động đổi biểu tượng & mô tả**: tự cập nhật `☀️ / 🌙 / ⛅ / ☁️ / 🌧️ / ⛈️ / ❄️ / 🌫️`, hỗ trợ đơn vị `°C / ° / °F`, mô tả ngắn tiếng Việt & chu kỳ cập nhật 15/30/60 phút.
+- **Thiết kế lại toàn bộ hiệu ứng thời tiết chân thực (`WeatherAnimView`)** với **0 rác bộ nhớ (Zero-GC)** trong `onDraw()` và tự động đồng bộ theo thời tiết thật (`animStyle = "auto"`):
+  - **Nắng vàng & Tia sáng (`sun`)**: vầng nắng toả ấm, 5 chùm tia sáng xoay nhẹ và hạt bụi nắng lấp lánh.
+  - **Đêm quang, Sao & Sao băng (`clear_night`)**: bầu trời đêm xanh thẫm chuyển mờ, sao đa tầng lấp lánh kèm tia sao băng bay ngang bầu trời!
+  - **Nắng/Trăng nhẹ & Mây trôi (`partly_cloudy`)** & **Nhiều mây đa tầng (`clouds`)**: mây volumetric chuyển biên mềm mượt (sprite tiền xử lý GPU) trôi 2 lớp thị sai, bỏ hoàn toàn hình tròn cứng cũ.
+  - **Mây tối, Mưa rơi & Bắn nước (`rain_clouds`)**: mưa xiên 2 độ sâu có đuôi mờ-đầu sáng kèm vòng gợn sóng bắn nước dưới mép thanh trạng thái.
+  - **Bão giông & Sấm sét (`thunder`)**: mưa gió mạnh kết hợp tia sét phân nhánh chớp kép và ánh sáng loé mây tự nhiên.
+  - **Tuyết rơi lấp lánh (`snow`)** & **Sương mù trôi nhẹ (`fog`)**: bông tuyết phát sáng lắc lư theo gió và dải sương mù cuộn trôi nhẹ nhàng.
+- **WebUI nâng cấp 1:1**: Thêm thẻ trạng thái thời tiết đang đồng bộ + nút `🔄 Đồng bộ`, chỉnh độ rõ & mật độ hiệu ứng, và khung xem trước 1:1 vẽ đồng bộ 100% cả 8 hiệu ứng mới.
+
+---
+
 ## v2.6.1 (2026-12-27)
 ### 100% chỉnh là ăn ngay không cần khởi động lại SystemUI
 - **Áp dụng tức thì `0ms`** cho mọi công tắc, chọn kiểu, chọn màu, kéo thả bố cục (và `90ms` mượt mà khi kéo thanh trượt) qua Broadcast `config_b64` xuyên SELinux Enforcing.

@@ -50,6 +50,8 @@ public class StatusBarWidgets {
     private String lastNetSig = "";
     private String lastTempSig = "";
     private String lastPowerSig = "";
+    private String lastWeatherText = "";
+    private WeatherSyncManager.WeatherData liveWeather;
     private long lastRxBytes = -1;
     private long lastTxBytes = -1;
     private long lastNetTimeMs = 0;
@@ -279,9 +281,8 @@ public class StatusBarWidgets {
         weatherView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, c.weatherSize);
         weatherView.setTypeface(resolveTypeface(c.weatherFont));
         weatherView.setTranslationY(dp(c.weatherOffsetY * 0.5f));
-        String wt = (c.weatherText == null || c.weatherText.isEmpty()) ? "24°C" : c.weatherText;
-        String wi = (c.weatherIcon == null || c.weatherIcon.isEmpty()) ? "" : (c.weatherIcon + " ");
-        weatherView.setText(wi + wt);
+        lastWeatherText = "";
+        updateWeatherDisplay();
 
         tempInfoView.setVisibility(c.tempInfoShow ? View.VISIBLE : View.GONE);
         tempInfoView.setSingleLine(!c.tempInfoTwoRows);
@@ -328,6 +329,35 @@ public class StatusBarWidgets {
     public void triggerClockDemoAnim() {
         clockView.playDemoRoll();
         notifyUpdated();
+    }
+
+    public void setLiveWeather(WeatherSyncManager.WeatherData wd) {
+        this.liveWeather = wd;
+        if (updateWeatherDisplay()) {
+            notifyUpdated();
+        }
+    }
+
+    private boolean updateWeatherDisplay() {
+        String display;
+        if (cfg.weatherAutoSync && liveWeather != null && liveWeather.valid) {
+            String customIc = (cfg.weatherIcon != null) ? cfg.weatherIcon.trim() : "";
+            String ic = !customIc.isEmpty() ? customIc : (cfg.weatherShowIcon ? liveWeather.iconEmoji : "");
+            String temp = liveWeather.formatTemp(cfg.weatherUnit);
+            String cond = (cfg.weatherShowCondition && liveWeather.conditionTextVi != null && !liveWeather.conditionTextVi.isEmpty())
+                ? (" " + liveWeather.conditionTextVi) : "";
+            display = (ic.isEmpty() ? "" : (ic + " ")) + temp + cond;
+        } else {
+            String wt = (cfg.weatherText == null || cfg.weatherText.isEmpty()) ? "24°C" : cfg.weatherText;
+            String wi = (cfg.weatherIcon == null || cfg.weatherIcon.isEmpty()) ? "" : (cfg.weatherIcon + " ");
+            display = wi + wt;
+        }
+        if (!display.equals(lastWeatherText)) {
+            lastWeatherText = display;
+            weatherView.setText(display);
+            return true;
+        }
+        return false;
     }
 
     private void updateClockAndDate(boolean animate) {

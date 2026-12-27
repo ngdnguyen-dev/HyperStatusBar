@@ -21,4 +21,11 @@ sleep 3
 
 # Re-sync config via SELinux-safe Base64 broadcast in case SystemUI started early
 B64=$(base64 "$CFG_FILE" 2>/dev/null | tr -d '\n\r')
-[ -n "$B64" ] && am broadcast -a com.hyperstatusbar.RELOAD_CONFIG --es config_b64 "$B64" >/dev/null 2>&1
+MIUI_LOC=$(cat /data/user/0/com.miui.weather2/files/loc.json 2>/dev/null | tr -d '\n\r ')
+if [ -n "$B64" ]; then
+    if [ -n "$MIUI_LOC" ]; then
+        am broadcast -a com.hyperstatusbar.RELOAD_CONFIG --es config_b64 "$B64" --es miui_loc "$MIUI_LOC" >/dev/null 2>&1
+    else
+        am broadcast -a com.hyperstatusbar.RELOAD_CONFIG --es config_b64 "$B64" >/dev/null 2>&1
+    fi
+fi

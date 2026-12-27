@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
-  <link rel="stylesheet" href="style.css?v=261" />
+  <link rel="stylesheet" href="style.css?v=270" />
 </head>
 <body>
   <!-- Thanh tiêu đề cố định -->
@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">2.6.1</span>
+        <span class="ver-pill">2.7.0</span>
       </div>
     </div>
     <div class="top-actions">
@@ -701,26 +701,92 @@
         <div class="row-item color-row" data-pick="powerInfo.wattColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu riêng Công suất (W)</b><small data-hex="powerInfo.wattColor"></small></div><div class="swatch" data-swatch="powerInfo.wattColor"></div></div>
       </div>
 
-      <div class="group-title">Thời tiết &amp; Hiệu ứng trên thanh trạng thái</div>
+      <div class="group-title">Thời tiết thật &amp; Hiệu ứng đồng bộ trực tiếp</div>
       <div class="group-card">
-        <div class="row-item"><div class="item-icon sm">☀</div><div class="item-text"><b>Hiện nhiệt độ thời tiết</b></div><label class="switch"><input type="checkbox" data-path="weather.show" /><span class="slider"></span></label></div>
-        <div class="row-item"><div class="item-icon sm">🌧</div><div class="item-text"><b>Hiệu ứng thời tiết động</b><small>Mây trôi, mưa rơi hoặc tuyết rơi ngay trên thanh trạng thái</small></div><label class="switch"><input type="checkbox" data-path="weather.animEnabled" /><span class="slider"></span></label></div>
+        <!-- Thẻ trạng thái thời tiết đang đồng bộ -->
+        <div class="weather-live-card" id="weatherLiveCard">
+          <div class="wl-icon" id="wlIcon">🌤️</div>
+          <div class="wl-info">
+            <div class="wl-main" id="wlMain">Chưa đồng bộ thời tiết</div>
+            <div class="wl-sub" id="wlSub">Bật tự động đồng bộ hoặc nhấn Đồng bộ ngay</div>
+          </div>
+          <button class="pill-btn accent-btn" id="btnFetchWeather">🔄 Đồng bộ</button>
+        </div>
+
+        <div class="row-item"><div class="item-icon sm">☀</div><div class="item-text"><b>Hiện thời tiết trên thanh trạng thái</b><small>Kéo thả ô T.Tiết ở Trang chính vào vị trí mong muốn</small></div><label class="switch"><input type="checkbox" data-path="weather.show" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">🔄</div><div class="item-text"><b>Tự động đồng bộ thời tiết thật</b><small>Lấy trực tiếp từ Thời tiết HyperOS / Open-Meteo chuẩn vị trí &amp; ngày/đêm</small></div><label class="switch"><input type="checkbox" data-path="weather.autoSync" /><span class="slider"></span></label></div>
         <div class="row-item">
-          <div class="item-icon sm">☁</div><div class="item-text"><b>Kiểu hiệu ứng</b></div>
-          <select data-path="weather.animStyle">
-            <option value="rain_clouds">Mây &amp; Mưa rơi</option>
-            <option value="snow">Mây &amp; Tuyết rơi</option>
-            <option value="clouds">Chỉ mây trôi</option>
-            <option value="sun">Ánh nắng nhẹ</option>
+          <div class="item-icon sm">🌐</div><div class="item-text"><b>Nguồn dữ liệu thời tiết</b><small>Tự động ưu tiên Thời tiết HyperOS (0 tốn mạng), dự phòng Open-Meteo</small></div>
+          <select data-path="weather.source">
+            <option value="auto">Tự động (HyperOS → Open-Meteo)</option>
+            <option value="miui">Thời tiết HyperOS gốc</option>
+            <option value="online">Open-Meteo trực tuyến</option>
           </select>
         </div>
-        <div class="row-item color-row" data-pick="weather.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chữ thời tiết</b><small data-hex="weather.color"></small></div><div class="swatch" data-swatch="weather.color"></div></div>
-        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">Aa</div><span>Cỡ chữ thời tiết</span><b class="val" data-val="weather.size">11</b></div><input type="range" min="7" max="18" step="1" data-path="weather.size" /></div>
-        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách lề ngang</span><b class="val" data-val="weather.spacing">4</b></div><input type="range" min="0" max="30" step="1" data-path="weather.spacing" /></div>
         <div class="slider-row">
-          <div class="slider-top"><div class="item-icon sm">🌡</div><span>Nhiệt độ hiển thị</span><button class="pill-btn" id="btnFetchWeather">Lấy tự động</button></div>
+          <div class="slider-top"><div class="item-icon sm">📍</div><span>Thành phố tuỳ chọn (để trống = Tự động vị trí)</span></div>
+          <input type="text" class="text-input" data-path="weather.city" placeholder="Để trống để tự theo vị trí thật (hoặc nhập vd: Hà Nội)" />
+          <div class="preset-row">
+            <button class="pill-btn" data-wcity="">📍 Tự động</button>
+            <button class="pill-btn" data-wcity="Hà Nội">Hà Nội</button>
+            <button class="pill-btn" data-wcity="Hồ Chí Minh">TP.HCM</button>
+            <button class="pill-btn" data-wcity="Đà Nẵng">Đà Nẵng</button>
+          </div>
+        </div>
+        <div class="row-item"><div class="item-icon sm">🌤</div><div class="item-text"><b>Tự động hiện biểu tượng thời tiết</b><small>Tự đổi ☀️ / 🌙 / ⛅ / 🌧️ / ⛈️ / ❄️ theo thời tiết &amp; ngày/đêm</small></div><label class="switch"><input type="checkbox" data-path="weather.showIcon" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">Aa</div><div class="item-text"><b>Hiện mô tả ngắn cạnh nhiệt độ</b><small>Ví dụ: 13°C Đêm quang hoặc 26°C Mưa rào</small></div><label class="switch"><input type="checkbox" data-path="weather.showCondition" /><span class="slider"></span></label></div>
+        <div class="row-item">
+          <div class="item-icon sm">°C</div><div class="item-text"><b>Đơn vị nhiệt độ</b></div>
+          <select data-path="weather.unit">
+            <option value="°C">Độ C (13°C)</option>
+            <option value="°">Gọn (13°)</option>
+            <option value="°F">Độ F (55°F)</option>
+          </select>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">⏱</div><div class="item-text"><b>Chu kỳ tự cập nhật</b><small>Tự dừng hoàn toàn khi tắt màn hình hoặc chơi game toàn màn hình</small></div>
+          <select data-path="weather.syncIntervalMin" data-num="1">
+            <option value="15">15 phút</option>
+            <option value="30">30 phút (Khuyên dùng)</option>
+            <option value="60">60 phút</option>
+          </select>
+        </div>
+
+        <div class="row-item"><div class="item-icon sm">✨</div><div class="item-text"><b>Hiệu ứng thời tiết chân thực</b><small>Mây đa tầng, mưa bắn nước, sấm sét, sao băng đêm quang, tia nắng, tuyết...</small></div><label class="switch"><input type="checkbox" data-path="weather.animEnabled" /><span class="slider"></span></label></div>
+        <div class="row-item">
+          <div class="item-icon sm">☁</div><div class="item-text"><b>Kiểu hiệu ứng</b><small>Chọn "Tự đồng bộ" để hiệu ứng tự biến đổi theo thời tiết thật ngoài trời</small></div>
+          <select data-path="weather.animStyle">
+            <option value="auto">✨ Tự đồng bộ theo thời tiết thật</option>
+            <option value="sun">☀️ Nắng vàng &amp; Tia sáng</option>
+            <option value="clear_night">🌙 Đêm quang, Sao &amp; Sao băng</option>
+            <option value="partly_cloudy">⛅ Nắng/Trăng nhẹ &amp; Mây trôi</option>
+            <option value="clouds">☁️ Nhiều mây đa tầng</option>
+            <option value="rain_clouds">🌧️ Mây tối, Mưa rơi &amp; Bắn nước</option>
+            <option value="thunder">⛈️ Bão giông, Mưa lớn &amp; Sấm sét</option>
+            <option value="snow">❄️ Tuyết rơi lấp lánh</option>
+            <option value="fog">🌫️ Sương mù trôi nhẹ</option>
+          </select>
+        </div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">◐</div><span>Độ rõ hiệu ứng (%)</span><b class="val" data-val="weather.animOpacity">80</b></div><input type="range" min="25" max="100" step="5" data-path="weather.animOpacity" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">✦</div><span>Mật độ hạt / sao / mưa (%)</span><b class="val" data-val="weather.animIntensity">100</b></div><input type="range" min="40" max="150" step="10" data-path="weather.animIntensity" /></div>
+
+        <div class="row-item color-row" data-pick="weather.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chữ thời tiết</b><small data-hex="weather.color"></small></div><div class="swatch" data-swatch="weather.color"></div></div>
+        <div class="row-item">
+          <div class="item-icon sm">Tt</div><div class="item-text"><b>Kiểu chữ thời tiết</b></div>
+          <select data-path="weather.font">
+            <option value="default">Mặc định</option>
+            <option value="bold">Đậm</option>
+            <option value="condensed">Hẹp đậm</option>
+            <option value="thin">Mảnh nhẹ</option>
+          </select>
+        </div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">Aa</div><span>Cỡ chữ thời tiết</span><b class="val" data-val="weather.size">11</b></div><input type="range" min="7" max="18" step="1" data-path="weather.size" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách lề ngang</span><b class="val" data-val="weather.spacing">2</b></div><input type="range" min="0" max="30" step="1" data-path="weather.spacing" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển lên / xuống</span><b class="val" data-val="weather.offsetY">0</b></div><input type="range" min="-12" max="12" step="1" data-path="weather.offsetY" /></div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">✎</div><span>Icon riêng / Nhiệt độ thủ công (khi tắt tự đồng bộ)</span></div>
           <div class="inline-row">
-            <input type="text" class="text-input short" data-path="weather.icon" placeholder="☀" />
+            <input type="text" class="text-input short" data-path="weather.icon" placeholder="Tự động" />
             <input type="text" class="text-input" data-path="weather.text" placeholder="24°C" />
           </div>
         </div>
@@ -841,6 +907,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=261"></script>
+  <script src="app.js?v=270"></script>
 </body>
 </html>
