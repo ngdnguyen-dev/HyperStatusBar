@@ -57,6 +57,8 @@ public class StatusBarWidgets {
     private long lastRxBytes = -1;
     private long lastTxBytes = -1;
     private long lastNetTimeMs = 0;
+    private long lastRxRate = 0;
+    private long lastTxRate = 0;
     private boolean running = false;
     private boolean paused = false;
 
@@ -261,7 +263,7 @@ public class StatusBarWidgets {
         lastNetSig = "";
         lastTempSig = "";
         lastPowerSig = "";
-        updateNetSpeed();
+        renderNetSpeed(lastRxRate, lastTxRate);
         if (lastTelemetrySnap != null) {
             applyTelemetrySnapshot(lastTelemetrySnap);
         }
@@ -271,6 +273,7 @@ public class StatusBarWidgets {
         boolean showNet = !"none".equals(cfg.netspeedStyle) && !"default".equals(cfg.netspeedStyle);
         netSpeedView.setVisibility(showNet ? View.VISIBLE : View.GONE);
         boolean netTwoLines = "two_lines".equals(cfg.netspeedStyle) && !threeRowCompact;
+        boolean netOneUpDown = "one_line_updown".equals(cfg.netspeedStyle);
         netSpeedView.setSingleLine(!netTwoLines);
         netSpeedView.setMaxLines(netTwoLines ? 2 : 1);
         float lineMult = 0.72f + (cfg.netspeedVerticalHeight / 100f) * 0.34f;
@@ -279,7 +282,15 @@ public class StatusBarWidgets {
             ? Math.min(cfg.netspeedSize, 8.5f)
             : ((netTwoLines && cfg.dualRowEnabled) ? Math.min(cfg.netspeedSize, 8.8f) : cfg.netspeedSize);
         netSpeedView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, effNetSize);
-        netSpeedView.setMinWidth(threeRowCompact ? dpInt(22f) : (netTwoLines ? dpInt(32f) : dpInt(26f)));
+        int minNetW;
+        if (netOneUpDown) {
+            minNetW = threeRowCompact ? dpInt(34f) : dpInt(44f);
+        } else if (netTwoLines) {
+            minNetW = dpInt(32f);
+        } else {
+            minNetW = threeRowCompact ? dpInt(20f) : dpInt(26f);
+        }
+        netSpeedView.setMinWidth(minNetW);
 
         boolean tempTwoRows = cfg.tempInfoTwoRows && !threeRowCompact;
         tempInfoView.setSingleLine(!tempTwoRows);
@@ -339,13 +350,16 @@ public class StatusBarWidgets {
         lastTempSig = "";
         lastPowerSig = "";
         updateClockAndDate(false);
+        if (showNet) {
+            renderNetSpeed(lastRxRate, lastTxRate);
+        }
         if (lastTelemetrySnap != null) {
             applyTelemetrySnapshot(lastTelemetrySnap);
         }
         if (running && !paused) {
             scheduleNextClockTick();
             mainHandler.removeCallbacks(netTick);
-            if (showNet) mainHandler.post(netTick);
+            if (showNet) mainHandler.postDelayed(netTick, Math.max(500, cfg.netspeedIntervalMs));
             bgHandler.removeCallbacks(telemetryBgTick);
             if (c.tempInfoShow || c.powerInfoShow) bgHandler.post(telemetryBgTick);
         }
@@ -466,7 +480,13 @@ public class StatusBarWidgets {
         lastRxBytes = rx;
         lastTxBytes = tx;
         lastNetTimeMs = now;
+        lastRxRate = rxRate;
+        lastTxRate = txRate;
+        renderNetSpeed(rxRate, txRate);
+    }
 
+    private void renderNetSpeed(long rxRate, long txRate) {
+        if ("none".equals(cfg.netspeedStyle) || "default".equals(cfg.netspeedStyle)) return;
         if (cfg.netspeedHideZero && rxRate < 512 && txRate < 512) {
             if (netSpeedView.getVisibility() != View.GONE) {
                 netSpeedView.setVisibility(View.GONE);
@@ -482,11 +502,13 @@ public class StatusBarWidgets {
         int baseNetCol = cfg.netspeedColor != 0 ? cfg.netspeedColor : tintColor;
         int upCol = cfg.netspeedUpColor != 0 ? cfg.netspeedUpColor : baseNetCol;
         int downCol = cfg.netspeedDownColor != 0 ? cfg.netspeedDownColor : baseNetCol;
+        String upArr = cfg.netspeedShowArrows ? "▲" : "";
+        String dnArr = cfg.netspeedShowArrows ? "▼" : "";
 
         if ("two_lines".equals(cfg.netspeedStyle) && !threeRowCompact) {
-            String upStr = formatCompact(txRate) + "▲";
-            String downStr = formatCompact(rxRate) + "▼";
-            String sig = upStr + '|' + downStr + '|' + upCol + '|' + downCol;
+            String upStr = formatCompact(txRate) + upArr;
+            String downStr = formatCompact(rxRate) + dnArr;
+            String sig = "2L|" + upStr + '|' + downStr + '|' + upCol + '|' + downCol;
             if (sig.equals(lastNetSig)) return; // Unchanged -> zero layout/draw!
             lastNetSig = sig;
             if (upCol == downCol) {
@@ -499,9 +521,25 @@ public class StatusBarWidgets {
                 appendColored(ssb, downStr, downCol);
                 netSpeedView.setText(ssb);
             }
+        } else if ("one_line_updown".equals(cfg.netspeedStyle)) {
+            String upStr = formatCompact(txRate) + upArr;
+            String downStr = formatCompact(rxRate) + dnArr;
+            String sig = "1UD|" + upStr + '|' + downStr + '|' + upCol + '|' + downCol;
+            if (sig.equals(lastNetSig)) return;
+            lastNetSig = sig;
+            if (upCol == downCol) {
+                netSpeedView.setTextColor(upCol);
+                netSpeedView.setText(upStr + " " + downStr);
+            } else {
+                SpannableStringBuilder ssb = new SpannableStringBuilder();
+                appendColored(ssb, upStr, upCol);
+                ssb.append(' ');
+                appendColored(ssb, downStr, downCol);
+                netSpeedView.setText(ssb);
+            }
         } else if (threeRowCompact && "two_lines".equals(cfg.netspeedStyle)) {
             boolean isDown = rxRate >= txRate;
-            String oneStr = formatCompact(isDown ? rxRate : txRate) + (isDown ? "▼" : "▲");
+            String oneStr = formatCompact(isDown ? rxRate : txRate) + (isDown ? dnArr : upArr);
             int col = isDown ? downCol : upCol;
             String sig = "3R|" + oneStr + '|' + col;
             if (sig.equals(lastNetSig)) return;
@@ -509,8 +547,10 @@ public class StatusBarWidgets {
             netSpeedView.setTextColor(col);
             netSpeedView.setText(oneStr);
         } else {
-            String oneStr = formatCompact(rxRate + txRate);
-            String sig = oneStr + '|' + baseNetCol;
+            // one_line: gộp tổng (rx + tx), hiện mũi tên theo chiều lớn hơn nếu showArrows=true
+            boolean isDown = rxRate >= txRate;
+            String oneStr = formatCompact(rxRate + txRate) + (isDown ? dnArr : upArr);
+            String sig = "1T|" + oneStr + '|' + baseNetCol;
             if (sig.equals(lastNetSig)) return;
             lastNetSig = sig;
             netSpeedView.setTextColor(baseNetCol);

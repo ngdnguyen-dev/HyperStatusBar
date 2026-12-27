@@ -1,7 +1,7 @@
 id=hyperstatusbar
 name=HyperStatusBar (Không cần LSPosed)
-version=v3.0.0
-versionCode=300
+version=v3.0.1
+versionCode=301
 author=ngdnguyen-dev
 description=Tuỳ biến thanh trạng thái HyperOS không cần LSPosed: chế độ 3 dòng khi hiện Đảo linh động (Dynamic Island) ĐỘC LẬP 100% mọi cài đặt với 2 dòng (đồng hồ, ngày, sóng, 5G, Wi-Fi, pin, tốc độ mạng, nhiệt độ/W, thời tiết, thông báo, icon trạng thái, nền, bố cục 6 ô & chống tự ẩn icon) kèm WebUI tiếng Việt 1:1.
 updateJson=https://raw.githubusercontent.com/ngdnguyen-dev/HyperStatusBar/main/update.json

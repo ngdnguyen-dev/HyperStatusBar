@@ -122,6 +122,7 @@
   },
   "netspeed": {
     "style": "two_lines",
+    "showArrows": true,
     "size": 8,
     "spacing": 2,
     "offsetY": 0,

@@ -75,7 +75,7 @@ const DEFAULT_CONFIG = {
     customFormatEnabled: true, format: "EEE d MMM"
   },
   netspeed: {
-    style: "two_lines", size: 8, spacing: 2, offsetY: 0, verticalHeight: 45,
+    style: "two_lines", showArrows: true, size: 8, spacing: 2, offsetY: 0, verticalHeight: 45,
     color: "#FF2196F3", upColor: "#00000000", downColor: "#00000000", intervalMs: 1000, hideZero: false, font: "default"
   },
   weather: {
@@ -694,17 +694,23 @@ function renderSlotPreview(slot, baseTint, compact1Line = false, c = cfg) {
       const col = argbToCss(c.netspeed.color, baseTint);
       const upCol = argbToCss(c.netspeed.upColor, col);
       const dnCol = argbToCss(c.netspeed.downColor, col);
+      const showArr = c.netspeed.showArrows !== false;
+      const upA = showArr ? "▲" : "";
+      const dnA = showArr ? "▼" : "";
       const twoLines = c.netspeed.style === "two_lines" && !compact1Line;
       const fs = compact1Line ? Math.min(c.netspeed.size, 8.5) : ((twoLines && cfg.dualRow.enabled) ? Math.min(c.netspeed.size, 8.8) : c.netspeed.size);
       const lh = (0.85 + (c.netspeed.verticalHeight / 100) * 0.35).toFixed(2);
       const dy = (c.netspeed.offsetY || 0) * 0.5;
       if (twoLines) {
-        return `<span class="pv-two-line" style="font-size:${fs}px;line-height:${lh};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)"><span style="color:${upCol}">14.4K▲</span><span style="color:${dnCol}">15.6K▼</span></span>`;
+        return `<span class="pv-two-line" style="font-size:${fs}px;line-height:${lh};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)"><span style="color:${upCol}">14.4K${upA}</span><span style="color:${dnCol}">15.6K${dnA}</span></span>`;
+      }
+      if (c.netspeed.style === "one_line_updown") {
+        return `<span class="pv-item" style="font-size:${fs}px;gap:3px;${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)"><span style="color:${upCol}">14.4K${upA}</span><span style="color:${dnCol}">15.6K${dnA}</span></span>`;
       }
       if (compact1Line && c.netspeed.style === "two_lines") {
-        return `<span class="pv-item" style="font-size:${fs}px;color:${dnCol};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)">15.6K▼</span>`;
+        return `<span class="pv-item" style="font-size:${fs}px;color:${dnCol};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)">15.6K${dnA}</span>`;
       }
-      return `<span class="pv-item" style="font-size:${fs}px;color:${col};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)">24.5K</span>`;
+      return `<span class="pv-item" style="font-size:${fs}px;color:${col};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)">30.0K${dnA}</span>`;
     }
     case "temp_info":
       return buildTempInfoHtml(baseTint, compact1Line, c);

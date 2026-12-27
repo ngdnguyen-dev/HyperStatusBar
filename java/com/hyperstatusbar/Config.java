@@ -134,7 +134,8 @@ public class Config {
     public String dateFormat = "EEE d MMM";
 
     // Netspeed
-    public String netspeedStyle = "two_lines"; // none, one_line, two_lines
+    public String netspeedStyle = "two_lines"; // none, one_line, one_line_updown, two_lines
+    public boolean netspeedShowArrows = true;
     public int netspeedSize = 8;
     public int netspeedSpacing = 2;
     public int netspeedOffsetY = 0;
@@ -445,6 +446,7 @@ public class Config {
             JSONObject ns = root.optJSONObject("netspeed");
             if (ns != null) {
                 c.netspeedStyle = ns.optString("style", c.netspeedStyle);
+                c.netspeedShowArrows = ns.optBoolean("showArrows", c.netspeedShowArrows);
                 c.netspeedSize = clamp(ns.optInt("size", c.netspeedSize), 6, 18);
                 c.netspeedSpacing = clamp(ns.optInt("spacing", c.netspeedSpacing), 0, 30);
                 c.netspeedOffsetY = clamp(ns.optInt("offsetY", c.netspeedOffsetY), -14, 14);

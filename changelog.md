@@ -1,5 +1,13 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v3.0.1 (2026-12-28)
+### Nâng cấp Tốc độ mạng: 1 dòng hiện cả Lên & Xuống, gộp tổng & ẩn/hiện mũi tên
+- **Thêm kiểu hiển thị `1 dòng hiện cả Lên & Xuống (▲ ▼)` (`one_line_updown`)**: hiển thị song song tốc độ tải lên & tải xuống trên cùng 1 dòng (giữ nguyên tuỳ chọn màu riêng cho Tải lên / Tải xuống).
+- **Hoàn thiện kiểu `1 dòng gộp tổng (Up + Down)` (`one_line`)**: cộng gộp tốc độ Up + Down làm 1 số duy nhất, kèm mũi tên chiều chiếm ưu thế khi bật mũi tên.
+- **Thêm công tắc `Hiển thị mũi tên (▲ / ▼)` (`netspeed.showArrows`, mặc định BẬT)**: ẩn/hiện mũi tên trên mọi chế độ (2 dòng, 1 dòng cả Lên & Xuống, 1 dòng gộp tổng), chỉnh độc lập được giữa hồ sơ 2 dòng và 3 dòng & áp dụng nóng `0ms` không tụt về `0.00K`.
+
+---
+
 ## v3.0.0 (2026-12-28)
 ### Chế độ 3 dòng ĐỘC LẬP HOÀN TOÀN 100% mọi cài đặt với chế độ 2 dòng
 - **Kiến trúc hồ sơ kép (`island.profile3` + `island.independentConfig`)**:
