@@ -49,6 +49,7 @@ public class StatusBarController {
     private static final String TAG = "HyperStatusBar";
     public static final String ACTION_RELOAD = "com.hyperstatusbar.RELOAD_CONFIG";
     public static final String ACTION_REFRESH_WEATHER = "com.hyperstatusbar.REFRESH_WEATHER";
+    public static final String ACTION_PREVIEW_ISLAND = "com.hyperstatusbar.PREVIEW_ISLAND";
     private static final String SHARED_CONFIG_FILE = "/data/local/tmp/hyperstatusbar_config.json";
     private static final String OVERLAY_TAG = "hyperstatusbar_root_overlay";
     private static final String BATBAR_TAG = "hyperstatusbar_battery_bar";
@@ -112,6 +113,48 @@ public class StatusBarController {
     private boolean notifHierarchyHooked = false;
     private static final DecelerateInterpolator COLLAPSE_INTERP = new DecelerateInterpolator(1.8f);
 
+    // Dynamic Island live detection & 3-row compact mode
+    private View dynamicIslandRoot;
+    private boolean dynamicIslandHooked = false;
+    private Field batIslandShowingField = null;
+    private Field batStoreIslandShowingField = null;
+    private boolean batIslandFieldSearched = false;
+    private boolean stockBatteryIslandHooked = false;
+    private boolean islandCurrentlyShowing = false;
+    private boolean previewIslandForced = false;
+    private boolean currentLayoutIsThreeRow = false;
+    private int detectedIslandLeftPx = -1;
+    private int detectedIslandRightPx = -1;
+    private int lastAppliedIslandLeftPx = -1;
+    private int lastAppliedIslandRightPx = -1;
+    private boolean islandCheckPosted = false;
+    private final int[] tmpIslandLoc = new int[2];
+    private final int[] tmpIslandBounds = new int[2];
+    private final FrameLayout[] left3Wraps = new FrameLayout[3];
+    private final FrameLayout[] right3Wraps = new FrameLayout[3];
+    private final LinearLayout[] left3Boxes = new LinearLayout[3];
+    private final LinearLayout[] right3Boxes = new LinearLayout[3];
+    private Space islandCenterSpacer;
+    private boolean leftIs3RowActive = false;
+    private boolean rightIs3RowActive = false;
+
+    private final Runnable islandCheckTask = new Runnable() {
+        @Override
+        public void run() {
+            islandCheckPosted = false;
+            if (!screenOn || !cfg.enabled) return;
+            checkDynamicIslandState(true);
+        }
+    };
+
+    private final Runnable islandCloseDebounceTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!screenOn || !cfg.enabled) return;
+            checkDynamicIslandState(false);
+        }
+    };
+
     private StatusBarWidgets widgets;
     private DualSignalView dualSignalView;
     private CustomWifiView customWifiView;
@@ -174,6 +217,7 @@ public class StatusBarController {
                     }
                     syncFilteredStatusIcons();
                     styleNotifArea();
+                    checkDynamicIslandState(true);
                     syncAutoCollapse(true);
                 }
             } catch (Throwable t) {
@@ -258,11 +302,21 @@ public class StatusBarController {
     private void registerReceivers() {
         IntentFilter reloadFilter = new IntentFilter(ACTION_RELOAD);
         reloadFilter.addAction(ACTION_REFRESH_WEATHER);
+        reloadFilter.addAction(ACTION_PREVIEW_ISLAND);
         BroadcastReceiver reloadReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
                 if (intent != null && ACTION_REFRESH_WEATHER.equals(intent.getAction())) {
                     if (weatherSyncManager != null) weatherSyncManager.forceRefreshNow();
+                    return;
+                }
+                if (intent != null && ACTION_PREVIEW_ISLAND.equals(intent.getAction())) {
+                    boolean force = intent.getBooleanExtra("enabled", !previewIslandForced);
+                    mainHandler.post(() -> {
+                        previewIslandForced = force;
+                        Log.i(TAG, "Dynamic Island 3-row preview forced=" + previewIslandForced);
+                        applyAll();
+                    });
                     return;
                 }
                 String json = null;
@@ -284,6 +338,9 @@ public class StatusBarController {
                 String miuiLoc = intent.getStringExtra("miui_loc");
                 if (miuiLoc != null && !miuiLoc.isEmpty() && weatherSyncManager != null) {
                     weatherSyncManager.setBootFallbackLocationJson(miuiLoc);
+                }
+                if (intent.hasExtra("preview_island")) {
+                    previewIslandForced = intent.getBooleanExtra("preview_island", false);
                 }
                 if (json != null && !json.isEmpty()) {
                     Log.i(TAG, "Live config reload (" + json.length() + " bytes)");
@@ -406,6 +463,9 @@ public class StatusBarController {
         hiddenTickCount = 0;
         mainHandler.removeCallbacks(watcherTask);
         mainHandler.removeCallbacks(resumeVisualAnimTask);
+        mainHandler.removeCallbacks(islandCheckTask);
+        mainHandler.removeCallbacks(islandCloseDebounceTask);
+        islandCheckPosted = false;
         if (widgets != null) widgets.pauseForScreenOff();
         if (weatherSyncManager != null) weatherSyncManager.pauseForScreenOff();
         if (signalMonitor != null) signalMonitor.pauseForScreenOff();
@@ -422,6 +482,9 @@ public class StatusBarController {
         hiddenTickCount = 0;
         mainHandler.removeCallbacks(watcherTask);
         mainHandler.removeCallbacks(resumeVisualAnimTask);
+        mainHandler.removeCallbacks(islandCheckTask);
+        mainHandler.removeCallbacks(islandCloseDebounceTask);
+        islandCheckPosted = false;
 
         // Step 1 (T+0ms, <0.3ms): instant lockscreen bar sync & clock refresh so wake frame is crisp with 0 jank
         syncKeyguardVisibility();
@@ -943,8 +1006,253 @@ public class StatusBarController {
         } else if (ccIosRotIcon == null && ccIosSimLine2 == null && ccIosBatteryView == null) {
             discoverCcIosAnchors(controlCenterStockBar);
         }
+        if (dynamicIslandRoot == null || !dynamicIslandRoot.isAttachedToWindow()) {
+            View diRoot = findDynamicIslandWindowView();
+            if (diRoot != null) {
+                dynamicIslandRoot = diRoot;
+                dynamicIslandHooked = false;
+                installDynamicIslandGuard(diRoot);
+                Log.i(TAG, "Attached DynamicIslandWindow: " + diRoot.getClass().getName());
+            }
+        }
+        if (stockBattery != null && !stockBatteryIslandHooked) {
+            stockBatteryIslandHooked = true;
+            stockBattery.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (screenOn && cfg.enabled && !"off".equals(cfg.islandMode)) {
+                    scheduleIslandCheck();
+                }
+            });
+        }
         if (needApply && statusBarRoot != null) {
             applyAll();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private View findDynamicIslandWindowView() {
+        try {
+            Class<?> wmgCls = Class.forName("android.view.WindowManagerGlobal");
+            Method getInst = wmgCls.getDeclaredMethod("getInstance");
+            Object wmg = getInst.invoke(null);
+            Field viewsField = wmgCls.getDeclaredField("mViews");
+            viewsField.setAccessible(true);
+            List<View> views = (List<View>) viewsField.get(wmg);
+            if (views == null) return null;
+
+            List<android.view.WindowManager.LayoutParams> params = null;
+            try {
+                Field paramsField = wmgCls.getDeclaredField("mParams");
+                paramsField.setAccessible(true);
+                params = (List<android.view.WindowManager.LayoutParams>) paramsField.get(wmg);
+            } catch (Throwable ignored) {
+            }
+
+            int n = views.size();
+            for (int i = 0; i < n; i++) {
+                View v = views.get(i);
+                if (v == null) continue;
+                String cls = v.getClass().getName();
+                if (cls.contains("DynamicIslandWindow")) {
+                    return v;
+                }
+                if (params != null && i < params.size()) {
+                    android.view.WindowManager.LayoutParams lp = params.get(i);
+                    if (lp != null && lp.getTitle() != null && lp.getTitle().toString().contains("DynamicIslandWindow")) {
+                        return v;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private void installDynamicIslandGuard(final View diRoot) {
+        if (diRoot == null || dynamicIslandHooked) return;
+        dynamicIslandHooked = true;
+        diRoot.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (screenOn && cfg.enabled && !"off".equals(cfg.islandMode)) {
+                scheduleIslandCheck();
+            }
+        });
+        diRoot.getViewTreeObserver().addOnPreDrawListener(() -> {
+            if (screenOn && cfg.enabled && !"off".equals(cfg.islandMode)) {
+                boolean vis = diRoot.getVisibility() == View.VISIBLE && diRoot.getHeight() > 0 && diRoot.getAlpha() > 0.05f;
+                if (vis != islandCurrentlyShowing || vis) {
+                    scheduleIslandCheck();
+                }
+            }
+            return true;
+        });
+    }
+
+    private void scheduleIslandCheck() {
+        if (islandCheckPosted) return;
+        islandCheckPosted = true;
+        mainHandler.post(islandCheckTask);
+    }
+
+    private boolean readBatteryIslandShowingFlag() {
+        if (stockBattery == null) return false;
+        if (!batIslandFieldSearched) {
+            batIslandFieldSearched = true;
+            batIslandShowingField = findFieldRecursive(stockBattery.getClass(), "mIsIslandShowing");
+            if (batIslandShowingField != null) batIslandShowingField.setAccessible(true);
+            batStoreIslandShowingField = findFieldRecursive(stockBattery.getClass(), "mStoreIsIslandShowing");
+            if (batStoreIslandShowingField != null) batStoreIslandShowingField.setAccessible(true);
+        }
+        try {
+            if (batIslandShowingField != null && batIslandShowingField.getBoolean(stockBattery)) return true;
+            if (batStoreIslandShowingField != null && batStoreIslandShowingField.getBoolean(stockBattery)) return true;
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** Detects live HyperOS Dynamic Island state and measures exact horizontal pill bounds [leftPx, rightPx]. */
+    private boolean measureDynamicIslandBounds(int screenW, int[] outLR) {
+        outLR[0] = -1;
+        outLR[1] = -1;
+
+        boolean winVis = dynamicIslandRoot != null
+            && dynamicIslandRoot.isAttachedToWindow()
+            && dynamicIslandRoot.getVisibility() == View.VISIBLE
+            && dynamicIslandRoot.getHeight() > 0
+            && dynamicIslandRoot.getAlpha() > 0.05f;
+        boolean batFlag = readBatteryIslandShowingFlag();
+
+        if (!winVis && !batFlag) {
+            return false;
+        }
+
+        if (winVis) {
+            int[] unionNamed = {Integer.MAX_VALUE, Integer.MIN_VALUE};
+            int[] unionFallback = {Integer.MAX_VALUE, Integer.MIN_VALUE};
+            scanIslandPillChildren(dynamicIslandRoot, screenW, 0, unionNamed, unionFallback);
+            int l = unionNamed[0] < unionNamed[1] ? unionNamed[0] : unionFallback[0];
+            int r = unionNamed[0] < unionNamed[1] ? unionNamed[1] : unionFallback[1];
+            if (l < r && (r - l) >= dpInt(34f)) {
+                int minFlank = dpInt(52f);
+                if (l < minFlank || (screenW - r) < minFlank) {
+                    int span = Math.min(screenW - minFlank * 2, Math.round(screenW * (cfg.islandWidthPct / 100f)));
+                    l = (screenW - span) / 2;
+                    r = l + span;
+                }
+                outLR[0] = l;
+                outLR[1] = r;
+                return true;
+            }
+        }
+
+        // Fallback centered bounds when mIsIslandShowing is true or pill is mid-animation
+        int span = Math.round(screenW * (cfg.islandWidthPct / 100f));
+        outLR[0] = (screenW - span) / 2;
+        outLR[1] = outLR[0] + span;
+        return true;
+    }
+
+    private void scanIslandPillChildren(View v, int screenW, int depth, int[] namedLR, int[] fallbackLR) {
+        if (v == null || depth > 6) return;
+        if (v.getVisibility() != View.VISIBLE || v.getAlpha() <= 0.05f) return;
+
+        int vw = v.getWidth();
+        int vh = v.getHeight();
+        if (vw > 0 && vh > 0) {
+            String cls = v.getClass().getName();
+            boolean isNamedPill = cls.contains("BigIslandView") || cls.contains("SmallIslandView");
+            if (isNamedPill && vw >= dpInt(24f) && vw < screenW * 0.88f && vh >= dpInt(16f) && vh <= dpInt(96f)) {
+                v.getLocationOnScreen(tmpIslandLoc);
+                int left = tmpIslandLoc[0];
+                int top = tmpIslandLoc[1];
+                int right = left + Math.round(vw * v.getScaleX());
+                if (top < dpInt(72f) && right > left) {
+                    if (left < namedLR[0]) namedLR[0] = left;
+                    if (right > namedLR[1]) namedLR[1] = right;
+                }
+                return; // Don't descend inside a matched pill
+            }
+            if (depth > 0 && vw >= dpInt(46f) && vw < screenW * 0.84f && vh >= dpInt(18f) && vh <= dpInt(76f)
+                    && (v.getBackground() != null || cls.contains("Island"))) {
+                v.getLocationOnScreen(tmpIslandLoc);
+                int left = tmpIslandLoc[0];
+                int top = tmpIslandLoc[1];
+                int right = left + Math.round(vw * v.getScaleX());
+                if (top >= -dpInt(6f) && top < dpInt(64f) && right > left) {
+                    if (left < fallbackLR[0]) fallbackLR[0] = left;
+                    if (right > fallbackLR[1]) fallbackLR[1] = right;
+                }
+            }
+        }
+
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                scanIslandPillChildren(vg.getChildAt(i), screenW, depth + 1, namedLR, fallbackLR);
+            }
+        }
+    }
+
+    private boolean shouldUseThreeRowLayout() {
+        if (!cfg.enabled) return false;
+        if (previewIslandForced) return true;
+        String mode = cfg.islandMode != null ? cfg.islandMode : "auto_3row";
+        if ("always_3row".equals(mode)) return true;
+        if ("auto_3row".equals(mode)) return islandCurrentlyShowing;
+        return false;
+    }
+
+    private void checkDynamicIslandState(boolean allowDebounceClose) {
+        if (statusBarRoot == null || !cfg.enabled) return;
+        int screenW = statusBarRoot.getWidth() > 0
+            ? statusBarRoot.getWidth()
+            : app.getResources().getDisplayMetrics().widthPixels;
+
+        boolean rawShowing = measureDynamicIslandBounds(screenW, tmpIslandBounds);
+        if (rawShowing) {
+            mainHandler.removeCallbacks(islandCloseDebounceTask);
+        } else if (islandCurrentlyShowing && allowDebounceClose) {
+            // Brief 180ms hysteresis avoids flicker when switching between two Dynamic Island items
+            mainHandler.removeCallbacks(islandCloseDebounceTask);
+            mainHandler.postDelayed(islandCloseDebounceTask, 180L);
+            return;
+        }
+
+        boolean showingChanged = (rawShowing != islandCurrentlyShowing);
+        islandCurrentlyShowing = rawShowing;
+        if (rawShowing) {
+            detectedIslandLeftPx = tmpIslandBounds[0];
+            detectedIslandRightPx = tmpIslandBounds[1];
+        } else {
+            detectedIslandLeftPx = -1;
+            detectedIslandRightPx = -1;
+        }
+
+        boolean want3Row = shouldUseThreeRowLayout();
+        boolean modeChanged = (want3Row != currentLayoutIsThreeRow);
+        boolean boundsChanged = rawShowing && want3Row && cfg.islandAutoDetectWidth
+            && (Math.abs(detectedIslandLeftPx - lastAppliedIslandLeftPx) >= 10
+                || Math.abs(detectedIslandRightPx - lastAppliedIslandRightPx) >= 10);
+
+        if (modeChanged) {
+            Log.i(TAG, "Island state transition -> showing=" + islandCurrentlyShowing
+                + " threeRow=" + want3Row + " bounds=[" + detectedIslandLeftPx + "," + detectedIslandRightPx + "]");
+            ViewGroup host = statusBarIconsFrame != null ? statusBarIconsFrame : statusBarRoot;
+            if (host != null) {
+                if (widgets != null) widgets.setThreeRowCompact(want3Row && cfg.islandCompactSingleLine);
+                buildOrUpdateOverlay(host);
+                syncStatusBarHeight();
+                syncAutoCollapse(false);
+                if (cfg.islandAnimEnabled && hyperRoot != null) {
+                    hyperRoot.animate().cancel();
+                    hyperRoot.setAlpha(0.35f);
+                    hyperRoot.animate().alpha(1f).setDuration(200L).setInterpolator(COLLAPSE_INTERP)
+                        .setUpdateListener(a -> invalidateKeyguardMirror()).start();
+                }
+                invalidateKeyguardMirror();
+            }
+        } else if (boundsChanged || (showingChanged && want3Row)) {
+            updateThreeRowHorizontalGeometry();
+            invalidateKeyguardMirror();
         }
     }
 
@@ -1165,12 +1473,24 @@ public class StatusBarController {
             keyguardStatusBar.addView(keyguardMirrorView, lp);
         }
         // Mirror height override onto keyguard bar only when mirroring is active
-        ViewGroup.LayoutParams kgLp = keyguardStatusBar.getLayoutParams();
-        if (kgLp != null && shouldMirrorKeyguard()) {
-            int targetH = cfg.statusBarHeightPx > 0 ? cfg.statusBarHeightPx : origKeyguardHeight;
-            if (targetH > 0 && kgLp.height != targetH) {
-                kgLp.height = targetH;
-                keyguardStatusBar.setLayoutParams(kgLp);
+        syncStatusBarHeight();
+    }
+
+    private void syncStatusBarHeight() {
+        int baseH = cfg.statusBarHeightPx > 0 ? cfg.statusBarHeightPx : originalStatusBarHeight;
+        int targetH = (currentLayoutIsThreeRow && cfg.islandHeightPx > 0) ? cfg.islandHeightPx : baseH;
+        if (statusBarRoot != null && statusBarRoot.getLayoutParams() != null && targetH > 0) {
+            if (statusBarRoot.getLayoutParams().height != targetH) {
+                statusBarRoot.getLayoutParams().height = targetH;
+                statusBarRoot.setLayoutParams(statusBarRoot.getLayoutParams());
+            }
+        }
+        if (keyguardStatusBar != null && keyguardStatusBar.getLayoutParams() != null && shouldMirrorKeyguard()) {
+            int kgBase = cfg.statusBarHeightPx > 0 ? cfg.statusBarHeightPx : origKeyguardHeight;
+            int kgTarget = (currentLayoutIsThreeRow && cfg.islandHeightPx > 0) ? cfg.islandHeightPx : kgBase;
+            if (kgTarget > 0 && keyguardStatusBar.getLayoutParams().height != kgTarget) {
+                keyguardStatusBar.getLayoutParams().height = kgTarget;
+                keyguardStatusBar.setLayoutParams(keyguardStatusBar.getLayoutParams());
             }
         }
     }
@@ -1338,21 +1658,26 @@ public class StatusBarController {
         // Remove hidden HyperOS rounded-corner / cutout horizontal paddings so 0 truly means flush 0px!
         enforceZeroHostEdgePadding();
 
-        // Height override (only when heightPx > 0; 0 keeps stock native height 124px!)
-        ViewGroup.LayoutParams rootLp = statusBarRoot.getLayoutParams();
-        if (rootLp != null) {
-            int targetH = cfg.statusBarHeightPx > 0 ? cfg.statusBarHeightPx : originalStatusBarHeight;
-            if (targetH > 0 && rootLp.height != targetH) {
-                rootLp.height = targetH;
-                statusBarRoot.setLayoutParams(rootLp);
-            }
+        // Refresh live Dynamic Island detection before building overlay
+        int screenW = statusBarRoot.getWidth() > 0
+            ? statusBarRoot.getWidth()
+            : app.getResources().getDisplayMetrics().widthPixels;
+        islandCurrentlyShowing = measureDynamicIslandBounds(screenW, tmpIslandBounds);
+        if (islandCurrentlyShowing) {
+            detectedIslandLeftPx = tmpIslandBounds[0];
+            detectedIslandRightPx = tmpIslandBounds[1];
+        } else {
+            detectedIslandLeftPx = -1;
+            detectedIslandRightPx = -1;
         }
+        boolean want3Row = shouldUseThreeRowLayout();
 
         // Hide stock status_bar_contents INVISIBLE + alpha=0 (keeps HyperOS controllers happy with zero ghost flash!)
         enforceStockContentsHidden();
 
         // Apply all custom widget configs
         widgets.applyConfig(cfg);
+        widgets.setThreeRowCompact(want3Row && cfg.islandCompactSingleLine);
         if (weatherSyncManager != null) weatherSyncManager.applyConfig(cfg);
         dualSignalView.applyConfig(cfg);
         customWifiView.applyConfig(cfg);
@@ -1433,11 +1758,34 @@ public class StatusBarController {
         }
 
         // Base outer vertical padding (top & bottom independently adjustable!)
-        int padTop = dpInt(cfg.marginTop * 0.5f) + (cfg.batteryBarEnabled && !"bottom".equals(cfg.batteryBarStyle) ? dpInt(cfg.batteryBarThickness + 0.5f) : 0);
-        int padBot = dpInt(cfg.marginBottom * 0.5f) + (cfg.batteryBarEnabled && "bottom".equals(cfg.batteryBarStyle) ? dpInt(cfg.batteryBarThickness + 0.5f) : 0);
+        boolean want3Row = shouldUseThreeRowLayout();
+        currentLayoutIsThreeRow = want3Row;
+        leftIs3RowActive = false;
+        rightIs3RowActive = false;
+        islandCenterSpacer = null;
+        for (int i = 0; i < 3; i++) {
+            left3Wraps[i] = null; right3Wraps[i] = null;
+            left3Boxes[i] = null; right3Boxes[i] = null;
+        }
+
+        int topM = want3Row ? cfg.islandMarginTop : cfg.marginTop;
+        int botM = want3Row ? cfg.islandMarginBottom : cfg.marginBottom;
+        int padTop = dpInt(topM * 0.5f) + (cfg.batteryBarEnabled && !"bottom".equals(cfg.batteryBarStyle) ? dpInt(cfg.batteryBarThickness + 0.5f) : 0);
+        int padBot = dpInt(botM * 0.5f) + (cfg.batteryBarEnabled && "bottom".equals(cfg.batteryBarStyle) ? dpInt(cfg.batteryBarThickness + 0.5f) : 0);
         int baseH = dpInt(cfg.marginHoriz * 0.5f);
         hyperRoot.setPaddingRelative(baseH, padTop, baseH, padBot);
         hyperRoot.removeAllViews();
+
+        if (want3Row) {
+            buildThreeRowOverlay(baseH);
+            syncStatusBarHeight();
+            hookNotifHierarchyListener();
+            return;
+        }
+
+        lastAppliedIslandLeftPx = -1;
+        lastAppliedIslandRightPx = -1;
+        syncStatusBarHeight();
 
         topLeftBox = makeRowBox(Gravity.START | Gravity.CENTER_VERTICAL);
         bottomLeftBox = makeRowBox(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -1580,6 +1928,220 @@ public class StatusBarController {
         hookNotifHierarchyListener();
     }
 
+    /** Builds the dedicated 3-row compact layout flanking Dynamic Island with zero overlap and full per-row customization. */
+    private void buildThreeRowOverlay(int baseH) {
+        hyperRoot.setOrientation(LinearLayout.HORIZONTAL);
+        hyperRoot.setGravity(Gravity.CENTER_VERTICAL);
+
+        String sides = cfg.islandApplySides != null ? cfg.islandApplySides : "both";
+        leftIs3RowActive = "both".equals(sides) || "left".equals(sides);
+        rightIs3RowActive = "both".equals(sides) || "right".equals(sides);
+        useColumnDualRow = true;
+        leftCollapseState = -1;
+        rightCollapseState = -1;
+
+        leftCol = new LinearLayout(app);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+        leftCol.setGravity(Gravity.CENTER_VERTICAL);
+        leftCol.setClipChildren(true);
+        leftCol.setClipToPadding(true);
+
+        rightCol = new LinearLayout(app);
+        rightCol.setOrientation(LinearLayout.VERTICAL);
+        rightCol.setGravity(Gravity.CENTER_VERTICAL);
+        rightCol.setClipChildren(true);
+        rightCol.setClipToPadding(true);
+
+        if (leftIs3RowActive) {
+            List<List<String>> lSlots = new ArrayList<>(3);
+            lSlots.add(cfg.islandRow1Left);
+            lSlots.add(cfg.islandRow2Left);
+            lSlots.add(cfg.islandRow3Left);
+            int[] lMargins = {cfg.islandRow1MarginLeft, cfg.islandRow2MarginLeft, cfg.islandRow3MarginLeft};
+            int[] lOffsets = {cfg.islandRow1OffsetY, cfg.islandRow2OffsetY, cfg.islandRow3OffsetY};
+            populateThreeRowColumn(leftCol, true, lSlots, lMargins, lOffsets, left3Wraps, left3Boxes);
+            topLeftBox = null;
+            bottomLeftBox = null;
+        } else {
+            topLeftBox = makeRowBox(Gravity.START | Gravity.CENTER_VERTICAL);
+            bottomLeftBox = makeRowBox(Gravity.START | Gravity.CENTER_VERTICAL);
+            attachScalePivotGuard(topLeftBox, true);
+            attachScalePivotGuard(bottomLeftBox, true);
+            LinearLayout.LayoutParams tlLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            tlLp.setMarginStart(dpInt(cfg.row1MarginLeft * 0.5f));
+            LinearLayout.LayoutParams blLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            blLp.setMarginStart(dpInt(cfg.row2MarginLeft * 0.5f));
+            blLp.topMargin = dpInt(cfg.rowGap * 0.5f);
+            leftCol.addView(topLeftBox, tlLp);
+            leftCol.addView(bottomLeftBox, blLp);
+            populateBoxWithGap(topLeftBox, cfg.topLeft, cfg.slotGap);
+            populateBoxWithGap(bottomLeftBox, cfg.bottomLeft, cfg.slotGap);
+            applyIconBackground(topLeftBox);
+            applyIconBackground(bottomLeftBox);
+        }
+
+        if (rightIs3RowActive) {
+            List<List<String>> rSlots = new ArrayList<>(3);
+            rSlots.add(cfg.islandRow1Right);
+            rSlots.add(cfg.islandRow2Right);
+            rSlots.add(cfg.islandRow3Right);
+            int[] rMargins = {cfg.islandRow1MarginRight, cfg.islandRow2MarginRight, cfg.islandRow3MarginRight};
+            int[] rOffsets = {cfg.islandRow1OffsetY, cfg.islandRow2OffsetY, cfg.islandRow3OffsetY};
+            populateThreeRowColumn(rightCol, false, rSlots, rMargins, rOffsets, right3Wraps, right3Boxes);
+            topRightBox = null;
+            bottomRightBox = null;
+        } else {
+            topRightBox = makeRowBox(Gravity.END | Gravity.CENTER_VERTICAL);
+            bottomRightBox = makeRowBox(Gravity.END | Gravity.CENTER_VERTICAL);
+            attachScalePivotGuard(topRightBox, false);
+            attachScalePivotGuard(bottomRightBox, false);
+            LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            trLp.setMarginEnd(dpInt(cfg.row1MarginRight * 0.5f));
+            LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            brLp.setMarginEnd(dpInt(cfg.row2MarginRight * 0.5f));
+            brLp.topMargin = dpInt(cfg.rowGap * 0.5f);
+            rightCol.addView(topRightBox, trLp);
+            rightCol.addView(bottomRightBox, brLp);
+            populateBoxWithGap(topRightBox, cfg.topRight, cfg.slotGap);
+            populateBoxWithGap(bottomRightBox, cfg.bottomRight, cfg.slotGap);
+            applyIconBackground(topRightBox);
+            applyIconBackground(bottomRightBox);
+        }
+
+        islandCenterSpacer = new Space(app);
+        hyperRoot.addView(leftCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        hyperRoot.addView(islandCenterSpacer, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        hyperRoot.addView(rightCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        updateThreeRowHorizontalGeometry();
+    }
+
+    private void populateThreeRowColumn(
+            LinearLayout col, boolean isLeft,
+            List<List<String>> rowSlots, int[] margins, int[] offsets,
+            FrameLayout[] outWraps, LinearLayout[] outBoxes) {
+        final float sc = cfg.islandRow3Scale / 100f;
+        int rGap = dpInt(cfg.islandRowGap * 0.5f);
+
+        for (int i = 0; i < 3; i++) {
+            ScaledRowFrame wrap = new ScaledRowFrame(app, sc);
+            wrap.setClipChildren(false);
+            wrap.setClipToPadding(false);
+
+            LinearLayout box = makeRowBox((isLeft ? Gravity.START : Gravity.END) | Gravity.CENTER_VERTICAL);
+            box.setClipChildren(false);
+            box.setClipToPadding(false);
+            box.setScaleX(sc);
+            box.setScaleY(sc);
+            box.setTranslationY(dp(offsets[i] * 0.5f));
+            attachScalePivotGuard(box, isLeft);
+
+            populateBoxWithGap(box, rowSlots.get(i), cfg.islandSlotGap);
+            applyIconBackground(box);
+
+            FrameLayout.LayoutParams boxLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                (isLeft ? Gravity.START : Gravity.END) | Gravity.CENTER_VERTICAL
+            );
+            wrap.addView(box, boxLp);
+
+            LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            int mPx = dpInt(margins[i] * 0.5f);
+            if (isLeft) wLp.setMarginStart(mPx);
+            else wLp.setMarginEnd(mPx);
+            if (i > 0) wLp.topMargin = rGap;
+            col.addView(wrap, wLp);
+
+            outWraps[i] = wrap;
+            outBoxes[i] = box;
+        }
+    }
+
+    /**
+     * Gives scaled 3-row children a pre-scale width budget of (parentWidth / scale) so widgets
+     * aren't prematurely truncated BEFORE scaleX shrinks them to fit beside Dynamic Island!
+     */
+    private static class ScaledRowFrame extends FrameLayout {
+        private final float rowScale;
+
+        ScaledRowFrame(Context ctx, float rowScale) {
+            super(ctx);
+            this.rowScale = Math.max(0.5f, Math.min(1.2f, rowScale));
+        }
+
+        @Override
+        protected void measureChildWithMargins(View child, int parentWidthMeasureSpec, int widthUsed,
+                                               int parentHeightMeasureSpec, int heightUsed) {
+            int pwMode = MeasureSpec.getMode(parentWidthMeasureSpec);
+            int pwSize = MeasureSpec.getSize(parentWidthMeasureSpec);
+            int adjWSpec = (pwMode != MeasureSpec.UNSPECIFIED && pwSize > 0 && rowScale < 0.99f)
+                ? MeasureSpec.makeMeasureSpec(Math.round(pwSize / rowScale), MeasureSpec.AT_MOST)
+                : parentWidthMeasureSpec;
+            int adjHSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            super.measureChildWithMargins(child, adjWSpec, widthUsed, adjHSpec, 0);
+        }
+    }
+
+    private void updateThreeRowHorizontalGeometry() {
+        if (!currentLayoutIsThreeRow || leftCol == null || rightCol == null || islandCenterSpacer == null) return;
+        int screenW = statusBarRoot != null && statusBarRoot.getWidth() > 0
+            ? statusBarRoot.getWidth()
+            : app.getResources().getDisplayMetrics().widthPixels;
+        int baseH = dpInt(cfg.marginHoriz * 0.5f);
+        int availW = Math.max(dpInt(120f), screenW - baseH * 2);
+
+        int midPx;
+        float leftWeight = cfg.leftRatio;
+        float rightWeight = 100f - cfg.leftRatio;
+        boolean useExactPx = false;
+        int exactLeftPx = 0;
+        int exactRightPx = 0;
+
+        if (islandCurrentlyShowing && cfg.islandAutoDetectWidth
+                && detectedIslandLeftPx >= 0 && detectedIslandRightPx > detectedIslandLeftPx) {
+            int gapPx = dpInt(cfg.islandExtraGap);
+            int minSide = dpInt(48f);
+            exactLeftPx = Math.max(minSide, detectedIslandLeftPx - baseH - gapPx);
+            exactRightPx = Math.max(minSide, (screenW - detectedIslandRightPx) - baseH - gapPx);
+            midPx = Math.max(computeCameraWidthPx(), availW - exactLeftPx - exactRightPx);
+            if (exactLeftPx + midPx + exactRightPx > availW) {
+                int over = exactLeftPx + midPx + exactRightPx - availW;
+                midPx = Math.max(computeCameraWidthPx(), midPx - over);
+            }
+            useExactPx = true;
+            lastAppliedIslandLeftPx = detectedIslandLeftPx;
+            lastAppliedIslandRightPx = detectedIslandRightPx;
+        } else if (islandCurrentlyShowing || previewIslandForced) {
+            int rawSpan = Math.round(screenW * (cfg.islandWidthPct / 100f)) + dpInt(cfg.islandExtraGap * 2);
+            midPx = Math.max(computeCameraWidthPx(), Math.min(availW - dpInt(96f), rawSpan));
+            lastAppliedIslandLeftPx = (screenW - midPx) / 2;
+            lastAppliedIslandRightPx = lastAppliedIslandLeftPx + midPx;
+        } else {
+            // always_3row with no active island -> hug camera cutout tightly so rows get maximum width!
+            midPx = computeCameraWidthPx();
+            lastAppliedIslandLeftPx = -1;
+            lastAppliedIslandRightPx = -1;
+        }
+
+        LinearLayout.LayoutParams lLp = (LinearLayout.LayoutParams) leftCol.getLayoutParams();
+        LinearLayout.LayoutParams mLp = (LinearLayout.LayoutParams) islandCenterSpacer.getLayoutParams();
+        LinearLayout.LayoutParams rLp = (LinearLayout.LayoutParams) rightCol.getLayoutParams();
+
+        if (useExactPx) {
+            lLp.width = exactLeftPx; lLp.weight = 0f;
+            mLp.width = midPx; mLp.weight = 0f;
+            rLp.width = exactRightPx; rLp.weight = 0f;
+        } else {
+            lLp.width = 0; lLp.weight = leftWeight;
+            mLp.width = midPx; mLp.weight = 0f;
+            rLp.width = 0; rLp.weight = rightWeight;
+        }
+        leftCol.setLayoutParams(lLp);
+        islandCenterSpacer.setLayoutParams(mLp);
+        rightCol.setLayoutParams(rLp);
+    }
+
     private void attachScalePivotGuard(final View v, final boolean anchorStart) {
         if (v == null) return;
         v.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
@@ -1707,7 +2269,7 @@ public class StatusBarController {
                     && widgets.weatherView.getVisibility() == View.VISIBLE
                     && !isBlankText(widgets.weatherView);
             case "clock":
-                return cfg.clockShow && !(cfg.dualRowEnabled && cfg.clockSpan2Rows);
+                return cfg.clockShow && (currentLayoutIsThreeRow || !(cfg.dualRowEnabled && cfg.clockSpan2Rows));
             case "date":
                 return cfg.dateShow;
             case "mobile":
@@ -1733,7 +2295,33 @@ public class StatusBarController {
     }
 
     private void syncAutoCollapse(boolean animate) {
-        if (!cfg.enabled || !cfg.dualRowEnabled) return;
+        if (!cfg.enabled) return;
+        if (currentLayoutIsThreeRow) {
+            syncThreeRowAutoCollapse();
+            // If one side remained 2-row, still run normal 2-row auto-collapse on that side
+            boolean changed2 = false;
+            if (!leftIs3RowActive && topLeftBox != null && bottomLeftBox != null) {
+                int nextLeft = computeSideCollapseState(cfg.autoCollapseLeft, cfg.topLeft, cfg.bottomLeft);
+                if (nextLeft != leftCollapseState) {
+                    int prev = leftCollapseState;
+                    leftCollapseState = nextLeft;
+                    applySideCollapseVisuals(topLeftBox, bottomLeftBox, true, prev, nextLeft, animate);
+                    changed2 = true;
+                }
+            }
+            if (!rightIs3RowActive && topRightBox != null && bottomRightBox != null) {
+                int nextRight = computeSideCollapseState(cfg.autoCollapseRight, cfg.topRight, cfg.bottomRight);
+                if (nextRight != rightCollapseState) {
+                    int prev = rightCollapseState;
+                    rightCollapseState = nextRight;
+                    applySideCollapseVisuals(topRightBox, bottomRightBox, false, prev, nextRight, animate);
+                    changed2 = true;
+                }
+            }
+            if (changed2) invalidateKeyguardMirror();
+            return;
+        }
+        if (!cfg.dualRowEnabled) return;
         if (!useColumnDualRow && !cfg.clockSpan2Rows) return;
 
         int nextLeft = computeSideCollapseState(cfg.autoCollapseLeft, cfg.topLeft, cfg.bottomLeft);
@@ -1755,6 +2343,66 @@ public class StatusBarController {
         if (changed) {
             invalidateKeyguardMirror();
         }
+    }
+
+    private void syncThreeRowAutoCollapse() {
+        boolean anyChanged = false;
+        if (leftIs3RowActive) {
+            anyChanged |= applyThreeRowSideCollapse(left3Wraps,
+                cfg.islandRow1Left, cfg.islandRow2Left, cfg.islandRow3Left);
+        }
+        if (rightIs3RowActive) {
+            anyChanged |= applyThreeRowSideCollapse(right3Wraps,
+                cfg.islandRow1Right, cfg.islandRow2Right, cfg.islandRow3Right);
+        }
+        if (anyChanged) invalidateKeyguardMirror();
+    }
+
+    private boolean applyThreeRowSideCollapse(FrameLayout[] wraps, List<String> r1, List<String> r2, List<String> r3) {
+        List<List<String>> all = new ArrayList<>(3);
+        all.add(r1); all.add(r2); all.add(r3);
+        boolean[] show = new boolean[3];
+        int visibleCount = 0;
+        for (int i = 0; i < 3; i++) {
+            if (!cfg.islandAutoCollapseEmpty) {
+                show[i] = true;
+            } else {
+                boolean active = false;
+                List<String> slots = all.get(i);
+                if (slots != null) {
+                    for (String s : slots) {
+                        if (isSlotVisuallyActive(s)) { active = true; break; }
+                    }
+                }
+                show[i] = active;
+            }
+            if (show[i]) visibleCount++;
+        }
+        if (visibleCount == 0) show[0] = true; // Never hide entire side
+
+        int rGap = dpInt(cfg.islandRowGap * 0.5f);
+        boolean changed = false;
+        boolean firstShown = true;
+        for (int i = 0; i < 3; i++) {
+            FrameLayout w = wraps[i];
+            if (w == null) continue;
+            int targetVis = show[i] ? View.VISIBLE : View.GONE;
+            if (w.getVisibility() != targetVis) {
+                w.setVisibility(targetVis);
+                changed = true;
+            }
+            if (show[i] && w.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) w.getLayoutParams();
+                int wantTop = firstShown ? 0 : rGap;
+                if (lp.topMargin != wantTop) {
+                    lp.topMargin = wantTop;
+                    w.setLayoutParams(lp);
+                    changed = true;
+                }
+                firstShown = false;
+            }
+        }
+        return changed;
     }
 
     private int computeSideCollapseState(boolean enabled, List<String> topSlots, List<String> botSlots) {
@@ -1924,11 +2572,15 @@ public class StatusBarController {
     }
 
     private void populateBox(LinearLayout box, List<String> slots) {
+        populateBoxWithGap(box, slots, cfg.slotGap);
+    }
+
+    private void populateBoxWithGap(LinearLayout box, List<String> slots, int baseGapDp) {
         if (box == null || slots == null) return;
-        int baseGap = dpInt(cfg.slotGap);
+        int baseGap = dpInt(baseGapDp);
         boolean firstAdded = true;
         for (String slot : slots) {
-            if (cfg.dualRowEnabled && cfg.clockSpan2Rows && "clock".equals(slot)) continue;
+            if (!currentLayoutIsThreeRow && cfg.dualRowEnabled && cfg.clockSpan2Rows && "clock".equals(slot)) continue;
             View v = resolveSlotView(slot);
             if (v != null) {
                 detachFromParent(v);
@@ -2299,6 +2951,9 @@ public class StatusBarController {
         if (weatherSyncManager != null) {
             weatherSyncManager.pauseForScreenOff();
         }
+        currentLayoutIsThreeRow = false;
+        previewIslandForced = false;
+        if (widgets != null) widgets.setThreeRowCompact(false);
         if (batteryBarView != null) {
             detachFromParent(batteryBarView);
         }

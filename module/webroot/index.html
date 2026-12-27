@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
-  <link rel="stylesheet" href="style.css?v=281" />
+  <link rel="stylesheet" href="style.css?v=290" />
 </head>
 <body>
   <!-- Thanh tiêu đề cố định -->
@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">2.8.1</span>
+        <span class="ver-pill">2.9.0</span>
       </div>
     </div>
     <div class="top-actions">
@@ -27,10 +27,11 @@
   <!-- KHUNG XEM TRƯỚC 1:1 TRỰC QUAN (CỐ ĐỊNH TRÊN MỌI TRANG) -->
   <section class="sticky-preview-wrap">
     <div class="pv-header">
-      <span class="pv-badge">● XEM TRƯỚC TRỰC TIẾP 1:1</span>
+      <span class="pv-badge">● XEM TRƯỚC 1:1</span>
       <div class="pv-header-right">
-        <button id="btnPvNotif" class="pv-mini-btn" title="Bật/tắt giả lập thông báo để thử thu gọn 1 hàng">🔔 Có TB</button>
-        <span id="pvSubInfo" class="pv-subinfo">2 hàng • Sóng kép iOS</span>
+        <button id="btnPvIsland" class="pv-mini-btn" title="Giả lập bật/tắt Đảo linh động để xem bố cục 3 dòng">🏝 Đảo: Tắt</button>
+        <button id="btnPvNotif" class="pv-mini-btn" title="Bật/tắt giả lập thông báo để thử thu gọn">🔔 Có TB</button>
+        <span id="pvSubInfo" class="pv-subinfo">2 hàng</span>
       </div>
     </div>
     <div id="liveSbShell" class="live-sb-shell dark">
@@ -109,6 +110,18 @@
           </label>
         </div>
         <div class="row-item">
+          <div class="item-icon">🏝</div>
+          <div class="item-text">
+            <b>Tự thu gọn 3 dòng khi có Đảo linh động</b>
+            <small>Tự chuyển sang bố cục 3 dòng riêng gọn 2 bên khi Dynamic Island xuất hiện (chỉnh sâu trong Đảo linh động)</small>
+          </div>
+          <select data-path="island.mode">
+            <option value="auto_3row">Tự động khi có Đảo</option>
+            <option value="always_3row">Luôn dùng 3 dòng</option>
+            <option value="off">Tắt</option>
+          </select>
+        </div>
+        <div class="row-item">
           <div class="item-icon">🔒</div>
           <div class="item-text">
             <b>Màn hình khoá dùng thanh tuỳ biến</b>
@@ -142,8 +155,8 @@
           <span class="chev">›</span>
         </button>
         <button class="menu-row" data-nav="island">
-          <div class="item-icon">▯</div>
-          <div class="item-text"><b>Đảo linh động (Dynamic Island)</b><small>Hiển thị mục ở giữa, tỉ lệ &amp; vị trí dọc</small></div>
+          <div class="item-icon">🏝</div>
+          <div class="item-text"><b>Đảo linh động &amp; Bố cục 3 dòng</b><small>Tự thu 3 dòng khi hiện Đảo, kéo thả 6 ô riêng, độ rộng né Đảo, tỉ lệ &amp; lề từng hàng</small></div>
           <span class="chev">›</span>
         </button>
         <button class="menu-row" data-nav="battery">
@@ -350,23 +363,181 @@
       </div>
     </div>
 
-    <!-- ==================== ĐẢO LINH ĐỘNG ==================== -->
+    <!-- ==================== ĐẢO LINH ĐỘNG & BỐ CỤC 3 DÒNG ==================== -->
     <div id="page-island" class="page">
-      <div class="sub-banner"><div class="item-icon">▯</div><b>Tuỳ chỉnh Đảo linh động</b></div>
+      <div class="sub-banner">
+        <div class="item-icon">🏝</div>
+        <div class="banner-info">
+          <div class="banner-title">Đảo linh động &amp; Bố cục 3 dòng</div>
+          <div class="banner-sub">Tự thu gọn 2 bên thành 3 hàng siêu gọn khi Dynamic Island xuất hiện — chỉnh riêng hoàn toàn!</div>
+        </div>
+      </div>
+
+      <!-- Thẻ thử trực tiếp trên máy thật -->
+      <div class="island-test-card">
+        <div class="it-info">
+          <b>Thử bố cục 3 dòng trên máy thật</b>
+          <small id="islandTestSub">Bật tạm chế độ 3 dòng ngay trên thanh trạng thái thật để tinh chỉnh kể cả khi chưa có Đảo</small>
+        </div>
+        <button class="pill-btn accent-btn" id="btnTestIslandDevice">▶ Thử ngay</button>
+      </div>
+
+      <!-- Chế độ hoạt động & Nhận diện Đảo -->
+      <div class="group-title">Chế độ tự thu gọn 3 dòng &amp; Nhận diện Đảo</div>
       <div class="group-card">
         <div class="row-item">
+          <div class="item-icon sm">🏝</div>
+          <div class="item-text">
+            <b>Chế độ bố cục 3 dòng</b>
+            <small>"Tự động" tự chuyển sang 3 dòng ngay khi Đảo mở và tự trả lại 2 dòng khi Đảo đóng</small>
+          </div>
+          <select data-path="island.mode">
+            <option value="auto_3row">Tự động khi hiện Đảo</option>
+            <option value="always_3row">Luôn dùng 3 dòng mọi lúc</option>
+            <option value="off">Tắt (Giữ nguyên 2 dòng)</option>
+          </select>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">◫</div>
+          <div class="item-text">
+            <b>Áp dụng 3 dòng cho bên nào</b>
+            <small>Có thể thu gọn cả 2 bên hoặc chỉ 1 bên Trái / Phải</small>
+          </div>
+          <select data-path="island.applySides">
+            <option value="both">Cả 2 bên (Trái &amp; Phải)</option>
+            <option value="left">Chỉ Bên trái (Phải giữ 2 dòng)</option>
+            <option value="right">Chỉ Bên phải (Trái giữ 2 dòng)</option>
+          </select>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">📏</div>
+          <div class="item-text">
+            <b>Tự động đo độ rộng Đảo thật</b>
+            <small>Đọc trực tiếp kích thước viên thuốc Dynamic Island (đảo nhỏ, đảo rộng, đảo đôi) để né chuẩn từng pixel</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="island.autoDetectWidth" /><span class="slider"></span></label>
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⇔</div><span>Độ rộng khoảng chừa Đảo khi chỉnh tay / xem trước (%)</span><b class="val" data-val="island.widthPct">46</b></div>
+          <input type="range" min="18" max="68" step="1" data-path="island.widthPct" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng hở an toàn hai bên mép Đảo (dp)</span><b class="val" data-val="island.extraGap">3</b></div>
+          <input type="range" min="-4" max="20" step="1" data-path="island.extraGap" />
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">1L</div>
+          <div class="item-text">
+            <b>Ép widget 2 dòng nhỏ về 1 dòng gọn</b>
+            <small>Tự gộp Tốc độ mạng, Nhiệt Pin/CPU, mA/W thành 1 dòng sắc nét khi ở chế độ 3 hàng tránh chồng chữ</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="island.compactSingleLine" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">↕</div>
+          <div class="item-text">
+            <b>Tự gộp hàng trống trong chế độ 3 dòng</b>
+            <small>Ví dụ hết thông báo ở Hàng 3 Trái sẽ tự dãn đều 2 hàng còn lại cho cân đối</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="island.autoCollapseEmpty" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">✨</div>
+          <div class="item-text">
+            <b>Hiệu ứng chuyển cảnh mượt 2 ↔ 3 dòng</b>
+            <small>Chuyển đổi nhẹ nhàng 200ms khi Đảo linh động xuất hiện hoặc biến mất</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="island.animEnabled" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
           <div class="item-icon sm">▯</div>
-          <div class="item-text"><b>Hiện phần tử ở giữa khi mở đảo</b></div>
+          <div class="item-text"><b>Hiện phần tử ở giữa khi không có Đảo</b></div>
           <label class="switch"><input type="checkbox" data-path="dualRow.showCenterWhenIsland" /><span class="slider"></span></label>
         </div>
+      </div>
+
+      <!-- Bảng kéo thả 6 ô RIÊNG cho bố cục 3 dòng -->
+      <div class="group-title">Bố cục 3 dòng riêng (Kéo thả 6 ô hoặc chạm để xếp)</div>
+      <div class="board-card">
+        <div class="board-headers">
+          <span>Bên trái (3 hàng)</span>
+          <span class="island-pill-tag">🏝 ĐẢO</span>
+          <span>Bên phải (3 hàng)</span>
+        </div>
+        <div class="board-grid" id="dragBoard3">
+          <div class="board-row row3">
+            <span class="row-tag">H1</span>
+            <div class="drop-zone left-zone" data-zone3="row1Left" id="zone3_row1Left"></div>
+            <div class="v-divider island-div"></div>
+            <div class="drop-zone right-zone" data-zone3="row1Right" id="zone3_row1Right"></div>
+          </div>
+          <div class="h-divider sm-div"></div>
+          <div class="board-row row3">
+            <span class="row-tag">H2</span>
+            <div class="drop-zone left-zone" data-zone3="row2Left" id="zone3_row2Left"></div>
+            <div class="v-divider island-div"></div>
+            <div class="drop-zone right-zone" data-zone3="row2Right" id="zone3_row2Right"></div>
+          </div>
+          <div class="h-divider sm-div"></div>
+          <div class="board-row row3">
+            <span class="row-tag">H3</span>
+            <div class="drop-zone left-zone" data-zone3="row3Left" id="zone3_row3Left"></div>
+            <div class="v-divider island-div"></div>
+            <div class="drop-zone right-zone" data-zone3="row3Right" id="zone3_row3Right"></div>
+          </div>
+        </div>
+        <div class="hidden-tray">
+          <span class="tray-title">Đang ẩn ở chế độ 3 dòng (kéo lên 6 ô trên hoặc chạm để thêm)</span>
+          <div class="drop-zone tray-zone" data-zone3="hidden" id="zone3_hidden"></div>
+        </div>
+        <div class="preset-row" style="margin-top:8px;">
+          <button class="pill-btn" id="btnIslandPresetDefault">↺ Mặc định 3 dòng</button>
+          <button class="pill-btn" id="btnIslandPresetFrom2">📋 Lấy từ 2 dòng</button>
+          <button class="pill-btn" id="btnIslandPresetMinimal">🧹 Siêu gọn</button>
+        </div>
+      </div>
+
+      <!-- Tinh chỉnh kích thước & khoảng cách riêng cho 3 dòng -->
+      <div class="group-title">Kích thước, Tỉ lệ &amp; Khoảng cách riêng 3 dòng</div>
+      <div class="group-card">
         <div class="slider-row">
-          <div class="slider-top"><div class="item-icon sm">⤢</div><span>Tỉ lệ kích thước viên thuốc (%)</span><b class="val" data-val="island.scale">100</b></div>
-          <input type="range" min="60" max="140" step="5" data-path="island.scale" />
+          <div class="slider-top"><div class="item-icon sm">⤢</div><span>Tỉ lệ thu phóng tổng thể 3 dòng (%)</span><b class="val" data-val="island.row3Scale">82</b></div>
+          <input type="range" min="55" max="115" step="1" data-path="island.row3Scale" />
         </div>
         <div class="slider-row">
-          <div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển theo chiều dọc</span><b class="val" data-val="island.offsetY">0</b></div>
-          <input type="range" min="-20" max="20" step="1" data-path="island.offsetY" />
+          <div class="slider-top"><div class="item-icon sm">↕</div><span>Chiều cao thanh trạng thái khi 3 dòng (0 = Giữ nguyên)</span><b class="val" data-val="island.heightPx">0</b></div>
+          <input type="range" min="0" max="180" step="2" data-path="island.heightPx" />
         </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⊤</div><span>Lề từ mép trên (3 dòng)</span><b class="val" data-val="island.marginTop">1</b></div>
+          <input type="range" min="0" max="24" step="1" data-path="island.marginTop" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⊥</div><span>Lề từ mép dưới (3 dòng)</span><b class="val" data-val="island.marginBottom">1</b></div>
+          <input type="range" min="0" max="24" step="1" data-path="island.marginBottom" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↕</div><span>Khoảng cách giữa 3 hàng (âm = kéo sát)</span><b class="val" data-val="island.rowGap">-2</b></div>
+          <input type="range" min="-16" max="16" step="1" data-path="island.rowGap" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách ngang giữa các cụm icon (dp)</span><b class="val" data-val="island.slotGap">1</b></div>
+          <input type="range" min="0" max="12" step="1" data-path="island.slotGap" />
+        </div>
+      </div>
+
+      <!-- Lề & Dịch chuyển riêng từng hàng H1 / H2 / H3 -->
+      <div class="group-title">Lề ngang &amp; Dịch chuyển dọc từng hàng (H1 / H2 / H3)</div>
+      <div class="group-card">
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⇤</div><span>Lề trái — Hàng 1 (tránh góc bo trên)</span><b class="val" data-val="island.row1MarginLeft">16</b></div><input type="range" min="0" max="60" step="1" data-path="island.row1MarginLeft" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⇥</div><span>Lề phải — Hàng 1 (tránh góc bo trên)</span><b class="val" data-val="island.row1MarginRight">16</b></div><input type="range" min="0" max="60" step="1" data-path="island.row1MarginRight" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⇤</div><span>Lề trái — Hàng 2</span><b class="val" data-val="island.row2MarginLeft">6</b></div><input type="range" min="0" max="60" step="1" data-path="island.row2MarginLeft" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⇥</div><span>Lề phải — Hàng 2</span><b class="val" data-val="island.row2MarginRight">6</b></div><input type="range" min="0" max="60" step="1" data-path="island.row2MarginRight" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⇤</div><span>Lề trái — Hàng 3 (sát mép thẳng)</span><b class="val" data-val="island.row3MarginLeft">2</b></div><input type="range" min="0" max="60" step="1" data-path="island.row3MarginLeft" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⇥</div><span>Lề phải — Hàng 3 (sát mép thẳng)</span><b class="val" data-val="island.row3MarginRight">2</b></div><input type="range" min="0" max="60" step="1" data-path="island.row3MarginRight" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">1↕</div><span>Dịch chuyển lên / xuống riêng — Hàng 1</span><b class="val" data-val="island.row1OffsetY">0</b></div><input type="range" min="-16" max="16" step="1" data-path="island.row1OffsetY" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">2↕</div><span>Dịch chuyển lên / xuống riêng — Hàng 2</span><b class="val" data-val="island.row2OffsetY">0</b></div><input type="range" min="-16" max="16" step="1" data-path="island.row2OffsetY" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">3↕</div><span>Dịch chuyển lên / xuống riêng — Hàng 3</span><b class="val" data-val="island.row3OffsetY">0</b></div><input type="range" min="-16" max="16" step="1" data-path="island.row3OffsetY" /></div>
       </div>
     </div>
 
@@ -930,7 +1101,30 @@
     </div>
   </div>
 
+  <!-- Hộp thoại chuyển nhanh vùng 3 dòng / đổi thứ tự -->
+  <div id="tileModal3" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <b id="tileModal3Title">Di chuyển mục (3 dòng)</b>
+        <button class="close-x" id="btnTile3Close">✕</button>
+      </div>
+      <div class="zone-pick-grid">
+        <button class="modal-btn sec" data-move3="row1Left">Trái - Hàng 1</button>
+        <button class="modal-btn sec" data-move3="row1Right">Phải - Hàng 1</button>
+        <button class="modal-btn sec" data-move3="row2Left">Trái - Hàng 2</button>
+        <button class="modal-btn sec" data-move3="row2Right">Phải - Hàng 2</button>
+        <button class="modal-btn sec" data-move3="row3Left">Trái - Hàng 3</button>
+        <button class="modal-btn sec" data-move3="row3Right">Phải - Hàng 3</button>
+        <button class="modal-btn danger-btn" style="grid-column:span 2;" data-move3="hidden">Ẩn ở chế độ 3 dòng</button>
+      </div>
+      <div class="modal-actions">
+        <button class="modal-btn sec" id="btnShift3Left">◀ Đẩy sang trái</button>
+        <button class="modal-btn sec" id="btnShift3Right">Đẩy sang phải ▶</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=281"></script>
+  <script src="app.js?v=290"></script>
 </body>
 </html>

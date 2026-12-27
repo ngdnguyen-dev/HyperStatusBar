@@ -101,15 +101,45 @@ const DEFAULT_CONFIG = {
     hideHeadset: false, hideMute: false, hidePrivacyDots: false
   },
   iconBg: { enabled: false, color: "#66000000", cornerRadius: 10 },
-  island: { scale: 100, offsetY: 0 }
+  island: {
+    mode: "auto_3row", applySides: "both", autoDetectWidth: true,
+    widthPct: 46, extraGap: 3, row3Scale: 82, heightPx: 0,
+    compactSingleLine: true, autoCollapseEmpty: true, animEnabled: true,
+    marginTop: 1, marginBottom: 1, rowGap: -2, slotGap: 1,
+    row1MarginLeft: 16, row1MarginRight: 16,
+    row2MarginLeft: 6, row2MarginRight: 6,
+    row3MarginLeft: 2, row3MarginRight: 2,
+    row1OffsetY: 0, row2OffsetY: 0, row3OffsetY: 0,
+    scale: 100, offsetY: 0,
+    layout3: {
+      row1Left: ["clock"],
+      row2Left: ["date"],
+      row3Left: ["notifications"],
+      row1Right: ["mobile", "wifi", "battery"],
+      row2Right: ["temp_info", "power_info"],
+      row3Right: ["netspeed", "status_icons"]
+    }
+  }
+};
+
+const DEFAULT_LAYOUT3 = {
+  row1Left: ["clock"],
+  row2Left: ["date"],
+  row3Left: ["notifications"],
+  row1Right: ["mobile", "wifi", "battery"],
+  row2Right: ["temp_info", "power_info"],
+  row3Right: ["netspeed", "status_icons"]
 };
 
 let cfg = structuredClone(DEFAULT_CONFIG);
 let activeColorPath = null;
 let activeTile = null;
+let activeTile3 = null;
 let autoSaveTimer = null;
 let pvLightMode = false;
 let pvHasNotif = true;
+let pvIslandOn = false;
+let deviceIslandTestOn = false;
 let pvColonOn = true;
 let pvWeatherRaf = null;
 let pvWeatherState = null;
@@ -468,12 +498,13 @@ function buildBatteryHtml(baseTint) {
   return `<span class="pv-item"><svg width="${svgW.toFixed(1)}" height="${bh.toFixed(1)}" viewBox="0 0 ${svgW.toFixed(1)} ${bh.toFixed(1)}">${body}${nub}</svg>${outTxt}${boltSvg}</span>`;
 }
 
-function buildTempInfoHtml(baseTint) {
+function buildTempInfoHtml(baseTint, compact1Line = false) {
   if (!cfg.tempInfo || !cfg.tempInfo.show) return "";
   const baseCol = argbToCss(cfg.tempInfo.color, baseTint);
   const batCol = argbToCss(cfg.tempInfo.batteryColor, baseCol);
   const cpuCol = argbToCss(cfg.tempInfo.cpuColor, baseCol);
-  const fs = (cfg.tempInfo.twoRows && cfg.dualRow.enabled) ? Math.min(cfg.tempInfo.size || 8, 9.0) : (cfg.tempInfo.size || 8);
+  const twoRows = cfg.tempInfo.twoRows && !compact1Line;
+  const fs = compact1Line ? Math.min(cfg.tempInfo.size || 8, 8.5) : ((twoRows && cfg.dualRow.enabled) ? Math.min(cfg.tempInfo.size || 8, 9.0) : (cfg.tempInfo.size || 8));
   const unit = cfg.tempInfo.unit ?? "°C";
   const fw = cfg.tempInfo.bold ? 700 : 500;
   const lh = ((cfg.tempInfo.lineSpacing || 88) / 100 + 0.1).toFixed(2);
@@ -489,18 +520,19 @@ function buildTempInfoHtml(baseTint) {
     parts.push(`<span style="color:${cpuCol}">${cfg.tempInfo.cpuLabel ?? "CPU "}${Math.round(num)}${unit}</span>`);
   }
   if (parts.length === 0) return "";
-  if (!cfg.tempInfo.twoRows || parts.length === 1) {
+  if (!twoRows || parts.length === 1) {
     return `<span class="pv-item" style="font-size:${fs}px;font-weight:${fw};gap:3px;transform:translateY(${dy}px)">${parts.join("")}</span>`;
   }
   return `<span class="pv-two-line" style="font-size:${fs}px;font-weight:${fw};line-height:${lh};transform:translateY(${dy}px)">${parts.join("")}</span>`;
 }
 
-function buildPowerInfoHtml(baseTint) {
+function buildPowerInfoHtml(baseTint, compact1Line = false) {
   if (!cfg.powerInfo || !cfg.powerInfo.show) return "";
   const baseCol = argbToCss(cfg.powerInfo.color, baseTint);
   const currCol = argbToCss(cfg.powerInfo.currentColor, baseCol);
   const wattCol = argbToCss(cfg.powerInfo.wattColor, baseCol);
-  const fs = (cfg.powerInfo.twoRows && cfg.dualRow.enabled) ? Math.min(cfg.powerInfo.size || 8, 9.0) : (cfg.powerInfo.size || 8);
+  const twoRows = cfg.powerInfo.twoRows && !compact1Line;
+  const fs = compact1Line ? Math.min(cfg.powerInfo.size || 8, 8.5) : ((twoRows && cfg.dualRow.enabled) ? Math.min(cfg.powerInfo.size || 8, 9.0) : (cfg.powerInfo.size || 8));
   const fw = cfg.powerInfo.bold ? 700 : 500;
   const lh = ((cfg.powerInfo.lineSpacing || 88) / 100 + 0.1).toFixed(2);
   const dy = (cfg.powerInfo.offsetY || 0) * 0.5;
@@ -519,13 +551,13 @@ function buildPowerInfoHtml(baseTint) {
     parts.push(`<span style="color:${wattCol}">${wStr}</span>`);
   }
   if (parts.length === 0) return "";
-  if (!cfg.powerInfo.twoRows || parts.length === 1) {
+  if (!twoRows || parts.length === 1) {
     return `<span class="pv-item" style="font-size:${fs}px;font-weight:${fw};gap:3px;transform:translateY(${dy}px)">${parts.join("")}</span>`;
   }
   return `<span class="pv-two-line" style="font-size:${fs}px;font-weight:${fw};line-height:${lh};transform:translateY(${dy}px)">${parts.join("")}</span>`;
 }
 
-function renderSlotPreview(slot, baseTint) {
+function renderSlotPreview(slot, baseTint, compact1Line = false) {
   switch (slot) {
     case "clock": {
       if (!cfg.clock.show) return "";
@@ -585,18 +617,22 @@ function renderSlotPreview(slot, baseTint) {
       const col = argbToCss(cfg.netspeed.color, baseTint);
       const upCol = argbToCss(cfg.netspeed.upColor, col);
       const dnCol = argbToCss(cfg.netspeed.downColor, col);
-      const fs = (cfg.netspeed.style === "two_lines" && cfg.dualRow.enabled) ? Math.min(cfg.netspeed.size, 8.8) : cfg.netspeed.size;
+      const twoLines = cfg.netspeed.style === "two_lines" && !compact1Line;
+      const fs = compact1Line ? Math.min(cfg.netspeed.size, 8.5) : ((twoLines && cfg.dualRow.enabled) ? Math.min(cfg.netspeed.size, 8.8) : cfg.netspeed.size);
       const lh = (0.85 + (cfg.netspeed.verticalHeight / 100) * 0.35).toFixed(2);
       const dy = (cfg.netspeed.offsetY || 0) * 0.5;
-      if (cfg.netspeed.style === "two_lines") {
+      if (twoLines) {
         return `<span class="pv-two-line" style="font-size:${fs}px;line-height:${lh};${fontStyleCss(cfg.netspeed.font)}transform:translateY(${dy}px)"><span style="color:${upCol}">14.4K▲</span><span style="color:${dnCol}">15.6K▼</span></span>`;
+      }
+      if (compact1Line && cfg.netspeed.style === "two_lines") {
+        return `<span class="pv-item" style="font-size:${fs}px;color:${dnCol};${fontStyleCss(cfg.netspeed.font)}transform:translateY(${dy}px)">15.6K▼</span>`;
       }
       return `<span class="pv-item" style="font-size:${fs}px;color:${col};${fontStyleCss(cfg.netspeed.font)}transform:translateY(${dy}px)">24.5K</span>`;
     }
     case "temp_info":
-      return buildTempInfoHtml(baseTint);
+      return buildTempInfoHtml(baseTint, compact1Line);
     case "power_info":
-      return buildPowerInfoHtml(baseTint);
+      return buildPowerInfoHtml(baseTint, compact1Line);
     case "battery":
       return buildBatteryHtml(baseTint);
     default:
@@ -613,11 +649,19 @@ function renderLivePreview() {
   shell.className = "live-sb-shell " + (pvLightMode ? "light" : "dark");
   const baseTint = pvLightMode ? "#1b1f26" : "#ffffff";
 
-  // Chiều cao tương đối theo heightPx
-  const hPx = cfg.dualRow.heightPx > 0 ? Math.max(30, Math.round(cfg.dualRow.heightPx * 0.38)) : 44;
+  const isl = cfg.island || DEFAULT_CONFIG.island;
+  const islMode = isl.mode || "auto_3row";
+  const want3RowPv = islMode === "always_3row" || (islMode === "auto_3row" && pvIslandOn);
+  const showIslandPill = pvIslandOn;
+
+  // Chiều cao tương đối theo heightPx (hỗ trợ chiều cao riêng khi 3 dòng)
+  const effH = (want3RowPv && isl.heightPx > 0) ? isl.heightPx : cfg.dualRow.heightPx;
+  const hPx = effH > 0 ? Math.max(32, Math.round(effH * 0.38)) : (want3RowPv ? 48 : 44);
   shell.style.height = hPx + "px";
 
-  subInfo.textContent = `${cfg.dualRow.enabled ? "2 hàng" : "1 hàng"} • ${SIGNAL_STYLE_NAMES[cfg.signal.style] || "Sóng kép"}`;
+  subInfo.textContent = want3RowPv
+    ? `3 hàng (Đảo)`
+    : `${cfg.dualRow.enabled ? "2 hàng" : "1 hàng"}`;
 
   // Thanh pin trên/dưới
   if (cfg.enabled && cfg.battery.barEnabled) {
@@ -653,8 +697,10 @@ function renderLivePreview() {
 
   // Lề trên/dưới + lề riêng cho từng dòng (Hàng 1 & Hàng 2) + khoảng cách & dịch chuyển dọc
   const baseH = Math.round((cfg.dualRow.marginHoriz || 0) * 0.4);
-  const padTop = Math.round((cfg.dualRow.marginTop || 0) * 0.35) + (cfg.battery.barEnabled && cfg.battery.barStyle !== "bottom" ? cfg.battery.barThickness + 1 : 0);
-  const padBot = Math.round((cfg.dualRow.marginBottom ?? 2) * 0.35) + (cfg.battery.barEnabled && cfg.battery.barStyle === "bottom" ? cfg.battery.barThickness + 1 : 0);
+  const topMVal = want3RowPv ? (isl.marginTop ?? 1) : (cfg.dualRow.marginTop || 0);
+  const botMVal = want3RowPv ? (isl.marginBottom ?? 1) : (cfg.dualRow.marginBottom ?? 2);
+  const padTop = Math.round(topMVal * 0.35) + (cfg.battery.barEnabled && cfg.battery.barStyle !== "bottom" ? cfg.battery.barThickness + 1 : 0);
+  const padBot = Math.round(botMVal * 0.35) + (cfg.battery.barEnabled && cfg.battery.barStyle === "bottom" ? cfg.battery.barThickness + 1 : 0);
   content.style.padding = `${padTop}px ${baseH}px ${padBot}px ${baseH}px`;
 
   const r1L = Math.round((cfg.dualRow.row1MarginLeft ?? 18) * 0.45);
@@ -734,7 +780,85 @@ function renderLivePreview() {
     singleCamDot = `<div class="pv-cam-dot" style="position:absolute;top:${topPos};${posStyle}${tf}z-index:4;pointer-events:none;"></div>`;
   }
 
-  if (cfg.dualRow.enabled) {
+  if (want3RowPv) {
+    const sides = isl.applySides || "both";
+    const left3 = sides === "both" || sides === "left";
+    const right3 = sides === "both" || sides === "right";
+    const l3 = isl.layout3 || DEFAULT_LAYOUT3;
+    const sc3 = (isl.row3Scale ?? 82) / 100;
+    const sGap3 = isl.slotGap ?? 1;
+    const rGap3 = Math.round((isl.rowGap ?? -2) * 0.42);
+    const compact1L = isl.compactSingleLine !== false;
+    const autoCol3 = isl.autoCollapseEmpty !== false;
+
+    const renderRow3Zone = (list, gapPx, c1L) => {
+      const items = (list || [])
+        .map((s) => ({ s, html: renderSlotPreview(s, baseTint, c1L) }))
+        .filter((x) => !!x.html);
+      const html = items.map((x, idx) => {
+        const ml = idx === 0 ? Math.max(0, getExtraGap(x.s)) : (gapPx + getExtraGap(x.s));
+        return `<span style="display:inline-flex;align-items:center;margin-left:${ml}px">${x.html}</span>`;
+      }).join("");
+      const st = html && pillStyle ? pillStyle : "";
+      return { html, wrapped: `<span style="display:inline-flex;align-items:center;${st}">${html}</span>` };
+    };
+
+    const build3Col = (side, rowsList, margins, offsets) => {
+      const sideFlex = side === "left" ? leftW : rightW;
+      const mProp = side === "left" ? "padding-left" : "padding-right";
+      const rendered = rowsList.map((list, idx) => ({
+        idx, ...renderRow3Zone(list, sGap3, compact1L),
+        m: Math.round((margins[idx] ?? 0) * 0.45),
+        dy: Math.round((offsets[idx] ?? 0) * 0.42)
+      }));
+      let active = autoCol3 ? rendered.filter((r) => !!r.html) : rendered;
+      if (active.length === 0) active = [rendered[0]];
+      const rowsHtml = active.map((r, pos) => {
+        const mt = pos === 0 ? 0 : rGap3;
+        return `<div class="pv-r3-wrap ${side}" style="${mProp}:${r.m}px;margin-top:${mt}px;">
+          <span class="pv-r3-inner" style="transform:translateY(${r.dy}px) scale(${sc3});">${r.wrapped}</span>
+        </div>`;
+      }).join("");
+      return `<div class="pv-col-3row" style="flex:${sideFlex};">${rowsHtml}</div>`;
+    };
+
+    const build2FallbackCol = (side, topL, botL, m1, m2) => {
+      const sideFlex = side === "left" ? leftW : rightW;
+      const mProp = side === "left" ? "padding-left" : "padding-right";
+      const t = renderRow3Zone(topL, slotGap, false);
+      const b = renderRow3Zone(botL, slotGap, false);
+      return `<div class="pv-col" style="flex:${sideFlex};">
+        <div class="pv-col-row ${side}" style="${mProp}:${m1}px;transform:translateY(${r1Dy}px);">${t.wrapped}</div>
+        <div class="pv-col-row ${side}" style="${mProp}:${m2}px;margin-top:${rGap}px;transform:translateY(${r2Dy}px);">${b.wrapped}</div>
+      </div>`;
+    };
+
+    const leftColHtml = left3
+      ? build3Col("left", [l3.row1Left, l3.row2Left, l3.row3Left],
+          [isl.row1MarginLeft ?? 16, isl.row2MarginLeft ?? 6, isl.row3MarginLeft ?? 2],
+          [isl.row1OffsetY ?? 0, isl.row2OffsetY ?? 0, isl.row3OffsetY ?? 0])
+      : build2FallbackCol("left", cfg.layout.topLeft, cfg.layout.bottomLeft, r1L, r2L);
+
+    const rightColHtml = right3
+      ? build3Col("right", [l3.row1Right, l3.row2Right, l3.row3Right],
+          [isl.row1MarginRight ?? 16, isl.row2MarginRight ?? 6, isl.row3MarginRight ?? 2],
+          [isl.row1OffsetY ?? 0, isl.row2OffsetY ?? 0, isl.row3OffsetY ?? 0])
+      : build2FallbackCol("right", cfg.layout.topRight, cfg.layout.bottomRight, r1R, r2R);
+
+    const shellW = shell.offsetWidth || 360;
+    const midPx = showIslandPill
+      ? Math.max(camW, Math.round(shellW * ((isl.widthPct ?? 46) / 100)) + Math.round((isl.extraGap ?? 3) * 1.4))
+      : camW;
+    const midSpacer = `<div class="pv-cam-hole" style="width:${midPx}px"></div>`;
+    const pillOverlay = showIslandPill
+      ? `<div class="pv-island-pill" style="width:${Math.max(72, Math.round(shellW * ((isl.widthPct ?? 46) / 100)))}px;">
+           <span class="pv-isl-art">♪</span>
+           <span class="pv-isl-txt">Dynamic Island</span>
+           <span class="pv-isl-bars"><i></i><i></i><i></i></span>
+         </div>`
+      : singleCamDot;
+    content.innerHTML = pillOverlay + `<div class="pv-cols-wrap">${leftColHtml}${midSpacer}${rightColHtml}</div>`;
+  } else if (cfg.dualRow.enabled) {
     const camTop = cfg.dualRow.cameraPosition === "top" || cfg.dualRow.cameraPosition === "both";
     const camBot = cfg.dualRow.cameraPosition === "bottom" || cfg.dualRow.cameraPosition === "both";
     const acMode = cfg.dualRow.autoCollapseMode || "auto";
@@ -812,6 +936,15 @@ function renderLivePreview() {
     }
   } else {
     content.innerHTML = singleCamDot + makeRow(cfg.layout.topLeft, cfg.layout.topRight, true, true, r1L, r1R);
+  }
+
+  // Nếu bật giả lập Đảo mà chế độ 3 dòng đang tắt -> vẫn vẽ viên thuốc Đảo đè lên để so sánh!
+  if (showIslandPill && !want3RowPv) {
+    const shellW = shell.offsetWidth || 360;
+    const pillW = Math.max(72, Math.round(shellW * ((isl.widthPct ?? 46) / 100)));
+    content.insertAdjacentHTML("afterbegin",
+      `<div class="pv-island-pill" style="width:${pillW}px;"><span class="pv-isl-art">♪</span><span class="pv-isl-txt">Dynamic Island</span><span class="pv-isl-bars"><i></i><i></i><i></i></span></div>`
+    );
   }
 
   // Hiệu ứng thời tiết ngay trong khung xem trước
@@ -1310,6 +1443,116 @@ function shiftTile(dir) {
   scheduleLiveSync(true);
 }
 
+// ==================== BẢNG KÉO THẢ 6 Ô RIÊNG CHO BỐ CỤC 3 DÒNG ====================
+const ZONES_3 = ["row1Left", "row2Left", "row3Left", "row1Right", "row2Right", "row3Right"];
+
+function ensureIslandLayout3() {
+  if (!cfg.island) cfg.island = structuredClone(DEFAULT_CONFIG.island);
+  if (!cfg.island.layout3) cfg.island.layout3 = structuredClone(DEFAULT_LAYOUT3);
+  ZONES_3.forEach((z) => {
+    if (!Array.isArray(cfg.island.layout3[z])) cfg.island.layout3[z] = [];
+  });
+}
+
+function renderBoard3() {
+  ensureIslandLayout3();
+  const used = new Set();
+  ZONES_3.forEach((z) => {
+    const el = document.getElementById("zone3_" + z);
+    if (!el) return;
+    el.innerHTML = "";
+    cfg.island.layout3[z].forEach((id) => {
+      used.add(id);
+      el.appendChild(createTile3(id, z));
+    });
+  });
+  const tray = document.getElementById("zone3_hidden");
+  if (!tray) return;
+  tray.innerHTML = "";
+  ALL_TILES.forEach((t) => {
+    if (!used.has(t.id)) tray.appendChild(createTile3(t.id, "hidden"));
+  });
+}
+
+function createTile3(id, zone) {
+  const meta = ALL_TILES.find((t) => t.id === id) || { id, icon: "?", short: id, color: "#64748b" };
+  const div = document.createElement("div");
+  div.className = "tile";
+  div.style.borderColor = meta.color;
+  div.innerHTML = `<span>${meta.icon}</span><span class="t-sub">${meta.short}</span>`;
+
+  let startX = 0, startY = 0, moved = false, ghost = null, currentDrop = null;
+
+  div.addEventListener("pointerdown", (e) => {
+    div.setPointerCapture(e.pointerId);
+    startX = e.clientX; startY = e.clientY; moved = false;
+  });
+
+  div.addEventListener("pointermove", (e) => {
+    if (!div.hasPointerCapture(e.pointerId)) return;
+    if (!moved && Math.hypot(e.clientX - startX, e.clientY - startY) > 8) {
+      moved = true;
+      div.classList.add("dragging");
+      ghost = div.cloneNode(true);
+      ghost.classList.remove("dragging");
+      ghost.classList.add("drag-ghost");
+      document.body.appendChild(ghost);
+    }
+    if (moved && ghost) {
+      ghost.style.left = e.clientX + "px";
+      ghost.style.top = e.clientY + "px";
+      document.querySelectorAll("[data-zone3]").forEach((z) => z.classList.remove("drag-over"));
+      const hit = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.dataset && el.dataset.zone3);
+      currentDrop = hit ? hit.dataset.zone3 : null;
+      if (hit) hit.classList.add("drag-over");
+    }
+  });
+
+  const finishDrag = (e) => {
+    if (div.hasPointerCapture(e.pointerId)) div.releasePointerCapture(e.pointerId);
+    document.querySelectorAll("[data-zone3]").forEach((z) => z.classList.remove("drag-over"));
+    div.classList.remove("dragging");
+    if (ghost) { ghost.remove(); ghost = null; }
+
+    if (moved) {
+      if (currentDrop) {
+        moveTile3To(id, currentDrop);
+        scheduleLiveSync(true, false, 0);
+      }
+      moved = false; currentDrop = null;
+    } else {
+      activeTile3 = { id, zone };
+      document.getElementById("tileModal3Title").textContent = meta.icon + " " + meta.short + " (3 dòng)";
+      document.getElementById("tileModal3").classList.remove("hidden");
+    }
+  };
+
+  div.addEventListener("pointerup", finishDrag);
+  div.addEventListener("pointercancel", finishDrag);
+  return div;
+}
+
+function moveTile3To(id, targetZone) {
+  ensureIslandLayout3();
+  ZONES_3.forEach((z) => {
+    cfg.island.layout3[z] = cfg.island.layout3[z].filter((x) => x !== id);
+  });
+  if (targetZone !== "hidden") cfg.island.layout3[targetZone].push(id);
+  renderBoard3();
+}
+
+function shiftTile3(dir) {
+  if (!activeTile3 || activeTile3.zone === "hidden") return;
+  ensureIslandLayout3();
+  const list = cfg.island.layout3[activeTile3.zone];
+  const idx = list.indexOf(activeTile3.id);
+  const nxt = idx + dir;
+  if (idx < 0 || nxt < 0 || nxt >= list.length) return;
+  [list[idx], list[nxt]] = [list[nxt], list[idx]];
+  renderBoard3();
+  scheduleLiveSync(true, false, 0);
+}
+
 // ==================== HIỂN THỊ TOÀN BỘ GIAO DIỆN ====================
 function renderAll() {
   document.getElementById("masterEnabled").checked = !!cfg.enabled;
@@ -1333,6 +1576,17 @@ function renderAll() {
     el.style.backgroundColor = argbToCss(v);
   });
   renderBoard();
+  renderBoard3();
+  renderLivePreview();
+}
+
+function setPvIslandState(on) {
+  pvIslandOn = !!on;
+  const btn = document.getElementById("btnPvIsland");
+  if (btn) {
+    btn.textContent = pvIslandOn ? "🏝 Đảo: Bật" : "🏝 Đảo: Tắt";
+    btn.classList.toggle("active", pvIslandOn);
+  }
   renderLivePreview();
 }
 
@@ -1343,6 +1597,7 @@ function navigate(pageId) {
   window.scrollTo(0, 0);
   if (pageId === "other") loadSystemStates();
   if (pageId === "weather") pollSyncedWeather();
+  if (pageId === "island" && !pvIslandOn) setPvIslandState(true);
 }
 
 // ==================== BỘ CHỌN MÀU ARGB ====================
@@ -1546,6 +1801,80 @@ function bindAll() {
     pvLightMode = !pvLightMode;
     renderLivePreview();
     showToast(pvLightMode ? "Nền xem trước: Sáng" : "Nền xem trước: Tối");
+  };
+
+  const btnPvIsland = document.getElementById("btnPvIsland");
+  if (btnPvIsland) {
+    btnPvIsland.onclick = () => {
+      setPvIslandState(!pvIslandOn);
+      showToast(pvIslandOn ? "Xem trước: Đang hiện Đảo linh động (3 dòng)" : "Xem trước: Đã tắt Đảo linh động");
+    };
+  }
+
+  const btnTestIslandDevice = document.getElementById("btnTestIslandDevice");
+  if (btnTestIslandDevice) {
+    btnTestIslandDevice.onclick = async () => {
+      deviceIslandTestOn = !deviceIslandTestOn;
+      btnTestIslandDevice.textContent = deviceIslandTestOn ? "⏹ Dừng thử" : "▶ Thử ngay";
+      btnTestIslandDevice.classList.toggle("danger-btn", deviceIslandTestOn);
+      btnTestIslandDevice.classList.toggle("accent-btn", !deviceIslandTestOn);
+      const sub = document.getElementById("islandTestSub");
+      if (sub) {
+        sub.textContent = deviceIslandTestOn
+          ? "Đang ép hiển thị 3 dòng trực tiếp trên thanh trạng thái thật — hãy kéo thanh trượt để chỉnh!"
+          : "Bật tạm chế độ 3 dòng ngay trên thanh trạng thái thật để tinh chỉnh kể cả khi chưa có Đảo";
+      }
+      await ksuExec(`am broadcast -a com.hyperstatusbar.PREVIEW_ISLAND --ez enabled ${deviceIslandTestOn} >/dev/null 2>&1`);
+      showToast(deviceIslandTestOn ? "Đã bật chế độ thử 3 dòng trên máy thật!" : "Đã tắt chế độ thử, trở về tự động");
+    };
+  }
+
+  document.getElementById("btnTile3Close").onclick = () => document.getElementById("tileModal3").classList.add("hidden");
+  document.querySelectorAll("[data-move3]").forEach((btn) => {
+    btn.onclick = () => {
+      if (activeTile3) {
+        moveTile3To(activeTile3.id, btn.dataset.move3);
+        scheduleLiveSync(true, false, 0);
+      }
+      document.getElementById("tileModal3").classList.add("hidden");
+    };
+  });
+  document.getElementById("btnShift3Left").onclick = () => shiftTile3(-1);
+  document.getElementById("btnShift3Right").onclick = () => shiftTile3(1);
+
+  document.getElementById("btnIslandPresetDefault").onclick = () => {
+    cfg.island.layout3 = structuredClone(DEFAULT_LAYOUT3);
+    renderBoard3();
+    scheduleLiveSync(true, false, 0);
+    showToast("Đã đặt bố cục 3 dòng mặc định!");
+  };
+  document.getElementById("btnIslandPresetFrom2").onclick = () => {
+    const lAll = [...(cfg.layout.topLeft || []), ...(cfg.layout.bottomLeft || [])];
+    const rAll = [...(cfg.layout.topRight || []), ...(cfg.layout.bottomRight || [])];
+    const split3 = (arr) => {
+      const r1 = [], r2 = [], r3 = [];
+      arr.forEach((id, i) => {
+        if (i < Math.ceil(arr.length / 3)) r1.push(id);
+        else if (i < Math.ceil((arr.length * 2) / 3)) r2.push(id);
+        else r3.push(id);
+      });
+      return [r1, r2, r3];
+    };
+    const [l1, l2, l3] = split3(lAll);
+    const [r1, r2, r3] = split3(rAll);
+    cfg.island.layout3 = { row1Left: l1, row2Left: l2, row3Left: l3, row1Right: r1, row2Right: r2, row3Right: r3 };
+    renderBoard3();
+    scheduleLiveSync(true, false, 0);
+    showToast("Đã chia tự động bố cục 2 dòng sang 3 dòng!");
+  };
+  document.getElementById("btnIslandPresetMinimal").onclick = () => {
+    cfg.island.layout3 = {
+      row1Left: ["clock"], row2Left: ["date"], row3Left: ["notifications"],
+      row1Right: ["mobile", "battery"], row2Right: ["wifi", "status_icons"], row3Right: ["netspeed"]
+    };
+    renderBoard3();
+    scheduleLiveSync(true, false, 0);
+    showToast("Đã áp dụng bố cục 3 dòng siêu gọn!");
   };
 
   const btnPvNotif = document.getElementById("btnPvNotif");

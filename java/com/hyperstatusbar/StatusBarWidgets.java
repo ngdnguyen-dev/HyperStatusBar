@@ -52,6 +52,8 @@ public class StatusBarWidgets {
     private String lastPowerSig = "";
     private String lastWeatherText = "";
     private WeatherSyncManager.WeatherData liveWeather;
+    private boolean threeRowCompact = false;
+    private TelemetrySnapshot lastTelemetrySnap;
     private long lastRxBytes = -1;
     private long lastTxBytes = -1;
     private long lastNetTimeMs = 0;
@@ -252,6 +254,53 @@ public class StatusBarWidgets {
         }
     }
 
+    public void setThreeRowCompact(boolean compact) {
+        if (this.threeRowCompact == compact) return;
+        this.threeRowCompact = compact;
+        applyCompactLineModes();
+        lastNetSig = "";
+        lastTempSig = "";
+        lastPowerSig = "";
+        updateNetSpeed();
+        if (lastTelemetrySnap != null) {
+            applyTelemetrySnapshot(lastTelemetrySnap);
+        }
+    }
+
+    private void applyCompactLineModes() {
+        boolean showNet = !"none".equals(cfg.netspeedStyle) && !"default".equals(cfg.netspeedStyle);
+        netSpeedView.setVisibility(showNet ? View.VISIBLE : View.GONE);
+        boolean netTwoLines = "two_lines".equals(cfg.netspeedStyle) && !threeRowCompact;
+        netSpeedView.setSingleLine(!netTwoLines);
+        netSpeedView.setMaxLines(netTwoLines ? 2 : 1);
+        float lineMult = 0.72f + (cfg.netspeedVerticalHeight / 100f) * 0.34f;
+        netSpeedView.setLineSpacing(0f, lineMult);
+        float effNetSize = threeRowCompact
+            ? Math.min(cfg.netspeedSize, 8.5f)
+            : ((netTwoLines && cfg.dualRowEnabled) ? Math.min(cfg.netspeedSize, 8.8f) : cfg.netspeedSize);
+        netSpeedView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, effNetSize);
+        netSpeedView.setMinWidth(threeRowCompact ? dpInt(22f) : (netTwoLines ? dpInt(32f) : dpInt(26f)));
+
+        boolean tempTwoRows = cfg.tempInfoTwoRows && !threeRowCompact;
+        tempInfoView.setSingleLine(!tempTwoRows);
+        tempInfoView.setMaxLines(tempTwoRows ? 2 : 1);
+        tempInfoView.setLineSpacing(0f, cfg.tempInfoLineSpacing / 100f);
+        float effTempSz = threeRowCompact
+            ? Math.min(cfg.tempInfoSize, 8.5f)
+            : ((tempTwoRows && cfg.dualRowEnabled) ? Math.min(cfg.tempInfoSize, 9.0f) : cfg.tempInfoSize);
+        tempInfoView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, effTempSz);
+
+        boolean powTwoRows = cfg.powerInfoTwoRows && !threeRowCompact;
+        powerInfoView.setSingleLine(!powTwoRows);
+        powerInfoView.setMaxLines(powTwoRows ? 2 : 1);
+        powerInfoView.setLineSpacing(0f, cfg.powerInfoLineSpacing / 100f);
+        float effPowSz = threeRowCompact
+            ? Math.min(cfg.powerInfoSize, 8.5f)
+            : ((powTwoRows && cfg.dualRowEnabled) ? Math.min(cfg.powerInfoSize, 9.0f) : cfg.powerInfoSize);
+        powerInfoView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, effPowSz);
+        powerInfoView.setMinWidth(threeRowCompact ? dpInt(20f) : (powTwoRows ? dpInt(26f) : dpInt(42f)));
+    }
+
     public void applyConfig(Config c) {
         this.cfg = c;
 
@@ -265,17 +314,8 @@ public class StatusBarWidgets {
         dateView.setTranslationY(dp(c.dateOffsetY * 0.5f));
 
         boolean showNet = !"none".equals(c.netspeedStyle) && !"default".equals(c.netspeedStyle);
-        netSpeedView.setVisibility(showNet ? View.VISIBLE : View.GONE);
-        boolean twoLines = "two_lines".equals(c.netspeedStyle);
-        netSpeedView.setSingleLine(!twoLines);
-        netSpeedView.setMaxLines(twoLines ? 2 : 1);
-        float lineMult = 0.72f + (c.netspeedVerticalHeight / 100f) * 0.34f;
-        netSpeedView.setLineSpacing(0f, lineMult);
-        float effNetSize = (twoLines && c.dualRowEnabled) ? Math.min(c.netspeedSize, 8.8f) : c.netspeedSize;
-        netSpeedView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, effNetSize);
         netSpeedView.setTypeface(resolveTypeface(c.netspeedFont));
         netSpeedView.setTranslationY(dp(c.netspeedOffsetY * 0.5f));
-        netSpeedView.setMinWidth(twoLines ? dpInt(32f) : dpInt(26f));
 
         weatherView.setVisibility(c.weatherShow ? View.VISIBLE : View.GONE);
         weatherView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, c.weatherSize);
@@ -285,23 +325,14 @@ public class StatusBarWidgets {
         updateWeatherDisplay();
 
         tempInfoView.setVisibility(c.tempInfoShow ? View.VISIBLE : View.GONE);
-        tempInfoView.setSingleLine(!c.tempInfoTwoRows);
-        tempInfoView.setMaxLines(c.tempInfoTwoRows ? 2 : 1);
-        tempInfoView.setLineSpacing(0f, c.tempInfoLineSpacing / 100f);
-        float effTempSz = (c.tempInfoTwoRows && c.dualRowEnabled) ? Math.min(c.tempInfoSize, 9.0f) : c.tempInfoSize;
-        tempInfoView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, effTempSz);
         tempInfoView.setTypeface(c.tempInfoBold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         tempInfoView.setTranslationY(dp(c.tempInfoOffsetY * 0.5f));
 
         powerInfoView.setVisibility(c.powerInfoShow ? View.VISIBLE : View.GONE);
-        powerInfoView.setSingleLine(!c.powerInfoTwoRows);
-        powerInfoView.setMaxLines(c.powerInfoTwoRows ? 2 : 1);
-        powerInfoView.setLineSpacing(0f, c.powerInfoLineSpacing / 100f);
-        float effPowSz = (c.powerInfoTwoRows && c.dualRowEnabled) ? Math.min(c.powerInfoSize, 9.0f) : c.powerInfoSize;
-        powerInfoView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, effPowSz);
         powerInfoView.setTypeface(c.powerInfoBold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         powerInfoView.setTranslationY(dp(c.powerInfoOffsetY * 0.5f));
-        powerInfoView.setMinWidth(c.powerInfoTwoRows ? dpInt(26f) : dpInt(42f));
+
+        applyCompactLineModes();
 
         applyColors();
         lastNetSig = "";
@@ -449,7 +480,7 @@ public class StatusBarWidgets {
         int upCol = cfg.netspeedUpColor != 0 ? cfg.netspeedUpColor : baseNetCol;
         int downCol = cfg.netspeedDownColor != 0 ? cfg.netspeedDownColor : baseNetCol;
 
-        if ("two_lines".equals(cfg.netspeedStyle)) {
+        if ("two_lines".equals(cfg.netspeedStyle) && !threeRowCompact) {
             String upStr = formatCompact(txRate) + "▲";
             String downStr = formatCompact(rxRate) + "▼";
             String sig = upStr + '|' + downStr + '|' + upCol + '|' + downCol;
@@ -465,6 +496,15 @@ public class StatusBarWidgets {
                 appendColored(ssb, downStr, downCol);
                 netSpeedView.setText(ssb);
             }
+        } else if (threeRowCompact && "two_lines".equals(cfg.netspeedStyle)) {
+            boolean isDown = rxRate >= txRate;
+            String oneStr = formatCompact(isDown ? rxRate : txRate) + (isDown ? "▼" : "▲");
+            int col = isDown ? downCol : upCol;
+            String sig = "3R|" + oneStr + '|' + col;
+            if (sig.equals(lastNetSig)) return;
+            lastNetSig = sig;
+            netSpeedView.setTextColor(col);
+            netSpeedView.setText(oneStr);
         } else {
             String oneStr = formatCompact(rxRate + txRate);
             String sig = oneStr + '|' + baseNetCol;
@@ -536,6 +576,7 @@ public class StatusBarWidgets {
 
     private void applyTelemetrySnapshot(TelemetrySnapshot snap) {
         if (snap == null) return;
+        this.lastTelemetrySnap = snap;
         boolean anyChanged = false;
 
         if (cfg.tempInfoShow) {
@@ -543,7 +584,8 @@ public class StatusBarWidgets {
             int batCol = cfg.tempInfoBatteryColor != 0 ? cfg.tempInfoBatteryColor : baseCol;
             int cpuCol = cfg.tempInfoCpuColor != 0 ? cfg.tempInfoCpuColor : baseCol;
             String unit = cfg.tempInfoUnit != null ? cfg.tempInfoUnit : "°C";
-            String sep = cfg.tempInfoTwoRows ? "\n" : " ";
+            boolean tTwo = cfg.tempInfoTwoRows && !threeRowCompact;
+            String sep = tTwo ? "\n" : " ";
 
             String batStr = "";
             if (cfg.tempInfoBattery && snap.batTemp > 0f) {
@@ -591,7 +633,8 @@ public class StatusBarWidgets {
                 int baseCol = cfg.powerInfoColor != 0 ? cfg.powerInfoColor : tintColor;
                 int currCol = cfg.powerInfoCurrentColor != 0 ? cfg.powerInfoCurrentColor : baseCol;
                 int wattCol = cfg.powerInfoWattColor != 0 ? cfg.powerInfoWattColor : baseCol;
-                String sep = cfg.powerInfoTwoRows ? "\n" : " ";
+                boolean pTwo = cfg.powerInfoTwoRows && !threeRowCompact;
+                String sep = pTwo ? "\n" : " ";
                 int absMa = Math.abs(snap.rawSignedMa);
                 float watt = (snap.voltageV > 0f && absMa > 0) ? (absMa * snap.voltageV / 1000f) : snap.powerNowW;
                 String sign = cfg.powerInfoShowSign ? (isCharging ? "+" : "-") : "";

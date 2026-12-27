@@ -1,5 +1,23 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v2.9.0 (2026-12-28)
+### Tự động thu gọn bố cục 3 dòng riêng khi hiện Đảo linh động (Dynamic Island)
+- **Tự nhận diện & đo độ rộng Đảo linh động tức thì (`< 16ms`)**:
+  - Bắt trực tiếp cửa sổ `DynamicIslandWindowView` (`BigIslandView` & `SmallIslandView`) kết hợp cờ `mIsIslandShowing` của HyperOS — tự động né chuẩn từng pixel dù là đảo nhỏ, đảo rộng hay đảo đôi, có trễ chống nháy `180ms` khi đảo đổi nội dung.
+  - Hỗ trợ 3 chế độ trong WebUI: **`Tự động khi hiện Đảo`** *(mặc định)*, **`Luôn dùng 3 dòng mọi lúc`** (khi không có đảo tự khép sát nốt ruồi camera), và **`Tắt`**.
+  - Cho phép chọn áp dụng 3 dòng cho **Cả 2 bên (Trái & Phải)**, **Chỉ Bên trái** hoặc **Chỉ Bên phải**.
+- **Bảng kéo thả 6 ô RIÊNG BIỆT cho chế độ 3 dòng**:
+  - Tách độc lập 100% với bố cục 2 dòng (`Trái H1/H2/H3`, `Phải H1/H2/H3` + khay ẩn riêng), hỗ trợ kéo thả, chạm đổi thứ tự & 3 mẫu nhanh (*Mặc định 3 dòng*, *Chia tự động từ 2 dòng*, *Siêu gọn*).
+- **Đầy đủ tinh chỉnh chuyên sâu cho 3 dòng (áp dụng nóng tức thì & xem trước 1:1)**:
+  - **Tự ép widget 2 dòng nhỏ về 1 dòng gọn** (`Tốc độ mạng`, `Nhiệt Pin/CPU`, `mA/W`) để 3 hàng luôn sắc nét, không đè chữ.
+  - **Tự gộp hàng trống** (ví dụ hết thông báo ở Hàng 3 Trái tự dãn đều 2 hàng còn lại).
+  - **Chỉnh chi tiết**: Tỉ lệ thu phóng 3 dòng (`55–115%`), chiều cao riêng khi 3 dòng, khoảng hở an toàn hai bên Đảo, độ rộng chừa Đảo thủ công (`%`), lề trên/dưới, khoảng cách giữa 3 hàng, khoảng cách ngang cụm icon, **lề trái/phải riêng H1/H2/H3** (tránh góc bo trên & sát mép dưới) và **dịch chuyển dọc riêng H1/H2/H3**.
+- **Giả lập 1:1 & Thử trực tiếp trên máy thật**:
+  - Nút **`🏝 Đảo: Tắt / Bật`** ngay trên thanh xem trước 1:1 cố định (vẽ viên thuốc Dynamic Island ở giữa).
+  - Nút **`▶ Thử ngay`** trong mục *Đảo linh động* giúp bật tạm chế độ 3 dòng ngay trên thanh trạng thái thật để tinh chỉnh mọi thông số ngay cả khi chưa có thông báo Đảo!
+
+---
+
 ## v2.8.1 (2026-12-28)
 ### Nâng cấp mây volumetric Perlin-Worley 3D chuẩn tỉ lệ 1:1
 - **Sửa triệt để lỗi mây bị kéo dẹt thành vệt ngang**: chuyển sang bản đồ độ phân giải `512×64` chuẩn tỉ lệ 1:1 đẳng hướng (`isotropic`) để từng cụm mây phồng bồng bềnh tự nhiên, không bao giờ bị ép bẹt ngang.

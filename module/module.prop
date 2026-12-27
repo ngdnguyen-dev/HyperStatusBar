@@ -1,7 +1,7 @@
 id=hyperstatusbar
 name=HyperStatusBar (Không cần LSPosed)
-version=v2.8.1
-versionCode=281
+version=v2.9.0
+versionCode=290
 author=ngdnguyen-dev
-description=Tuỳ biến thanh trạng thái HyperOS không cần LSPosed: hiệu ứng thời tiết mây fBM 4 tầng, mưa sợi mảnh & sét phân nhánh không đường cắt, chỉnh khoảng cách trên/dưới từng hàng, chống khựng icon khi vuốt đóng Control Center, thu gọn 1↔2 hàng & WebUI tiếng Việt 1:1.
+description=Tuỳ biến thanh trạng thái HyperOS không cần LSPosed: tự động thu gọn thành 3 dòng riêng khi hiện Đảo linh động (Dynamic Island) kèm bảng kéo thả 6 ô độc lập & tự đo độ rộng Đảo, hiệu ứng thời tiết Perlin-Worley 3D, thu gọn 1↔2 hàng & WebUI tiếng Việt 1:1.
 updateJson=https://raw.githubusercontent.com/ngdnguyen-dev/HyperStatusBar/main/update.json

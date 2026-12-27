@@ -224,7 +224,38 @@
     "cornerRadius": 10
   },
   "island": {
+    "mode": "auto_3row",
+    "applySides": "both",
+    "autoDetectWidth": true,
+    "widthPct": 46,
+    "extraGap": 3,
+    "row3Scale": 82,
+    "heightPx": 0,
+    "compactSingleLine": true,
+    "autoCollapseEmpty": true,
+    "animEnabled": true,
+    "marginTop": 1,
+    "marginBottom": 1,
+    "rowGap": -2,
+    "slotGap": 1,
+    "row1MarginLeft": 16,
+    "row1MarginRight": 16,
+    "row2MarginLeft": 6,
+    "row2MarginRight": 6,
+    "row3MarginLeft": 2,
+    "row3MarginRight": 2,
+    "row1OffsetY": 0,
+    "row2OffsetY": 0,
+    "row3OffsetY": 0,
     "scale": 100,
-    "offsetY": 0
+    "offsetY": 0,
+    "layout3": {
+      "row1Left": ["clock"],
+      "row2Left": ["date"],
+      "row3Left": ["notifications"],
+      "row1Right": ["mobile", "wifi", "battery"],
+      "row2Right": ["temp_info", "power_info"],
+      "row3Right": ["netspeed", "status_icons"]
+    }
   }
 }

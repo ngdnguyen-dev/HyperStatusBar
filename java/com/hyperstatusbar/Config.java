@@ -235,9 +235,38 @@ public class Config {
     public int iconBgColor = 0x66000000;
     public int iconBgCornerRadius = 10;
 
-    // Dynamic Island
+    // Dynamic Island & 3-Row Compact Mode
     public int islandScale = 100;
     public int islandOffsetY = 0;
+    public String islandMode = "auto_3row"; // auto_3row, always_3row, off
+    public String islandApplySides = "both"; // both, left, right
+    public boolean islandAutoDetectWidth = true;
+    public int islandWidthPct = 46; // 18..68 (% of screen width)
+    public int islandExtraGap = 3; // -4..20 dp extra breathing room next to island
+    public int islandRow3Scale = 82; // 55..115 (%)
+    public int islandHeightPx = 0; // 0 = keep normal height, 90..180 px
+    public boolean islandCompactSingleLine = true;
+    public boolean islandAutoCollapseEmpty = true;
+    public boolean islandAnimEnabled = true;
+    public int islandMarginTop = 1;
+    public int islandMarginBottom = 1;
+    public int islandRowGap = -2; // -16..16
+    public int islandSlotGap = 1; // 0..12 dp
+    public int islandRow1MarginLeft = 16;
+    public int islandRow1MarginRight = 16;
+    public int islandRow2MarginLeft = 6;
+    public int islandRow2MarginRight = 6;
+    public int islandRow3MarginLeft = 2;
+    public int islandRow3MarginRight = 2;
+    public int islandRow1OffsetY = 0;
+    public int islandRow2OffsetY = 0;
+    public int islandRow3OffsetY = 0;
+    public List<String> islandRow1Left = new ArrayList<>(Arrays.asList("clock"));
+    public List<String> islandRow2Left = new ArrayList<>(Arrays.asList("date"));
+    public List<String> islandRow3Left = new ArrayList<>(Arrays.asList("notifications"));
+    public List<String> islandRow1Right = new ArrayList<>(Arrays.asList("mobile", "wifi", "battery"));
+    public List<String> islandRow2Right = new ArrayList<>(Arrays.asList("temp_info", "power_info"));
+    public List<String> islandRow3Right = new ArrayList<>(Arrays.asList("netspeed", "status_icons"));
 
     public static Config fromJson(String jsonStr) {
         Config c = new Config();
@@ -512,6 +541,38 @@ public class Config {
             if (isl != null) {
                 c.islandScale = clamp(isl.optInt("scale", c.islandScale), 50, 150);
                 c.islandOffsetY = clamp(isl.optInt("offsetY", c.islandOffsetY), -30, 30);
+                c.islandMode = isl.optString("mode", c.islandMode);
+                c.islandApplySides = isl.optString("applySides", c.islandApplySides);
+                c.islandAutoDetectWidth = isl.optBoolean("autoDetectWidth", c.islandAutoDetectWidth);
+                c.islandWidthPct = clamp(isl.optInt("widthPct", c.islandWidthPct), 18, 68);
+                c.islandExtraGap = clamp(isl.optInt("extraGap", c.islandExtraGap), -4, 20);
+                c.islandRow3Scale = clamp(isl.optInt("row3Scale", c.islandRow3Scale), 55, 115);
+                c.islandHeightPx = clamp(isl.optInt("heightPx", c.islandHeightPx), 0, 190);
+                c.islandCompactSingleLine = isl.optBoolean("compactSingleLine", c.islandCompactSingleLine);
+                c.islandAutoCollapseEmpty = isl.optBoolean("autoCollapseEmpty", c.islandAutoCollapseEmpty);
+                c.islandAnimEnabled = isl.optBoolean("animEnabled", c.islandAnimEnabled);
+                c.islandMarginTop = clamp(isl.optInt("marginTop", c.islandMarginTop), 0, 24);
+                c.islandMarginBottom = clamp(isl.optInt("marginBottom", c.islandMarginBottom), 0, 24);
+                c.islandRowGap = clamp(isl.optInt("rowGap", c.islandRowGap), -16, 16);
+                c.islandSlotGap = clamp(isl.optInt("slotGap", c.islandSlotGap), 0, 12);
+                c.islandRow1MarginLeft = clamp(isl.optInt("row1MarginLeft", c.islandRow1MarginLeft), 0, 60);
+                c.islandRow1MarginRight = clamp(isl.optInt("row1MarginRight", c.islandRow1MarginRight), 0, 60);
+                c.islandRow2MarginLeft = clamp(isl.optInt("row2MarginLeft", c.islandRow2MarginLeft), 0, 60);
+                c.islandRow2MarginRight = clamp(isl.optInt("row2MarginRight", c.islandRow2MarginRight), 0, 60);
+                c.islandRow3MarginLeft = clamp(isl.optInt("row3MarginLeft", c.islandRow3MarginLeft), 0, 60);
+                c.islandRow3MarginRight = clamp(isl.optInt("row3MarginRight", c.islandRow3MarginRight), 0, 60);
+                c.islandRow1OffsetY = clamp(isl.optInt("row1OffsetY", c.islandRow1OffsetY), -16, 16);
+                c.islandRow2OffsetY = clamp(isl.optInt("row2OffsetY", c.islandRow2OffsetY), -16, 16);
+                c.islandRow3OffsetY = clamp(isl.optInt("row3OffsetY", c.islandRow3OffsetY), -16, 16);
+                JSONObject l3 = isl.optJSONObject("layout3");
+                if (l3 != null) {
+                    c.islandRow1Left = readStringList(l3.optJSONArray("row1Left"), c.islandRow1Left);
+                    c.islandRow2Left = readStringList(l3.optJSONArray("row2Left"), c.islandRow2Left);
+                    c.islandRow3Left = readStringList(l3.optJSONArray("row3Left"), c.islandRow3Left);
+                    c.islandRow1Right = readStringList(l3.optJSONArray("row1Right"), c.islandRow1Right);
+                    c.islandRow2Right = readStringList(l3.optJSONArray("row2Right"), c.islandRow2Right);
+                    c.islandRow3Right = readStringList(l3.optJSONArray("row3Right"), c.islandRow3Right);
+                }
             }
         } catch (Throwable ignored) {
         }
