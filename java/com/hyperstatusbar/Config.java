@@ -1,0 +1,505 @@
+package com.hyperstatusbar;
+
+import android.graphics.Color;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+public class Config {
+    // Master & Dual Row
+    public boolean enabled = true;
+    public boolean dualRowEnabled = true;
+    public int statusBarHeightPx = 0; // 0 = native height
+    public int marginTop = 0;
+    public int marginHoriz = 0;
+    public int marginCorners = 20;
+    public int row1MarginLeft = 18;
+    public int row1MarginRight = 18;
+    public int row2MarginLeft = 6;
+    public int row2MarginRight = 6;
+    public int rowGap = 0;
+    public int slotGap = 2; // 0..16 dp gap between adjacent groups
+    public int leftRatio = 50;
+    public boolean clockSpan2Rows = false;
+    public String cameraLocation = "center"; // center, left, right, none
+    public String cameraPosition = "both"; // top, bottom, both
+    public int cameraWidth = 80;
+    public boolean showCenterWhenIsland = true;
+    public boolean showOnLockscreen = true;
+    public String controlCenterBarMode = "smart"; // smart, hide_all, hide_fake, off
+
+    // 4-quadrant + center layout
+    public List<String> topLeft = new ArrayList<>(Arrays.asList("clock", "date"));
+    public List<String> bottomLeft = new ArrayList<>(Arrays.asList("notifications"));
+    public List<String> topRight = new ArrayList<>(Arrays.asList("status_icons", "wifi", "mobile", "battery"));
+    public List<String> bottomRight = new ArrayList<>(Arrays.asList("temp_info", "power_info", "netspeed"));
+    public List<String> center = new ArrayList<>();
+
+    // Signal / Network / 5G / Wi-Fi
+    public boolean dualRowSignal = true;
+    public String signalStyle = "ios"; // ios, standard, thick, bars2, dots
+    public int signalScale = 100;
+    public int signalOffsetY = 0;
+    public int signalSpacing = 0; // -4..16
+    public boolean hideMobileType = false;
+    public int mobileTypeSize = 11; // 7..18
+    public boolean mobileTypeBold = true;
+    public int mobileTypeColor = 0; // 0 = follow signal color / auto
+    public int mobileTypeGap = 2; // 0..12
+    public int mobileTypeOffsetY = 0; // -10..10
+    public boolean showDbm = false;
+    public boolean dbmTwoRows = true;
+    public int dbmFontSize = 9;
+    public int dbmColor = 0;
+    public boolean hideVolte = true;
+    public boolean hideVowifi = true;
+    public boolean hideWifiActivity = false;
+    public int networkColor = 0;
+    public int sim2Color = 0;
+    public int wifiColor = 0;
+    public int wifiScale = 100;
+    public int wifiOffsetY = 0;
+    public int wifiSpacing = 0;
+
+    // Battery Bar
+    public boolean batteryBarEnabled = true;
+    public boolean batteryBarLockscreen = true;
+    public boolean batteryBarAnimateCharging = true;
+    public String batteryBarStyle = "edge"; // edge, center, bottom
+    public int batteryBarThickness = 2;
+    public int batteryBarColor = 0xFF00E5B0;
+    public int batteryBarChargingColor = 0xFF00FF2A;
+    public int batteryBarLowColor = 0xFFFF1744;
+    public boolean batteryBarGradient = false;
+    public int batteryBarGradMiddle = 0xFFB71C1C;
+    public int batteryBarGradEdge = 0xFF00E676;
+    public int batteryBarGradShade = 0xFF1B5E20;
+
+    // Battery Icon & Percent
+    public boolean batteryShowIcon = true;
+    public String batteryPercentMode = "inside"; // inside, outside, icon_only, text_only
+    public String batteryIconStyle = "default"; // default (HyperOS native), rect, circle, oval
+    public int batteryIconSize = 100;
+    public int batteryIconScale = 100;
+    public int batteryIconSpacing = 0; // -4..16
+    public int batteryOffsetY = 0; // -14..14
+    public int batteryPercentSize = 11;
+    public int batteryPercentSpacing = 2;
+    public int batteryPercentColor = 0;
+    public int batteryChargeIconSize = 100;
+    public int batteryChargeIconColor = 0;
+    public boolean batteryHidePercentSign = true;
+    public int batteryColor20 = 0xFFFF1744;
+    public int batteryColor40 = 0xFFFF9100;
+    public int batteryColor60 = 0;
+    public int batteryColor80 = 0;
+    public int batteryColor100 = 0xFF00E676;
+    public int batteryInsideTextColor = 0xFF000000;
+
+    // Clock
+    public boolean clockShow = true;
+    public int clockSize = 13;
+    public int clockSpacing = 2;
+    public int clockColor = 0xFF2196F3;
+    public String clockFont = "bold";
+    public boolean clockShowSeconds = false;
+    public boolean clock24h = true;
+    public boolean clockLeadingZero = false;
+    public boolean clockBlinkingColon = false;
+    public String clockDigitsAnim = "move_down";
+    public int clockOffsetY = 0;
+
+    // Date
+    public boolean dateShow = true;
+    public int dateColor = 0;
+    public int dateSize = 10;
+    public int dateSpacing = 2;
+    public int dateOffsetY = 0;
+    public String dateFont = "default";
+    public boolean dateCustomFormatEnabled = true;
+    public String dateFormat = "EEE d MMM";
+
+    // Netspeed
+    public String netspeedStyle = "two_lines"; // none, one_line, two_lines
+    public int netspeedSize = 8;
+    public int netspeedSpacing = 2;
+    public int netspeedOffsetY = 0;
+    public int netspeedVerticalHeight = 45;
+    public int netspeedColor = 0xFF2196F3;
+    public int netspeedUpColor = 0;   // 0 = follow netspeedColor
+    public int netspeedDownColor = 0; // 0 = follow netspeedColor
+    public int netspeedIntervalMs = 1000;
+    public boolean netspeedHideZero = false;
+    public String netspeedFont = "default";
+
+    // Weather
+    public boolean weatherShow = false;
+    public boolean weatherAnimEnabled = false;
+    public String weatherAnimStyle = "rain_clouds";
+    public int weatherColor = 0xFFF44336;
+    public int weatherSize = 11;
+    public int weatherSpacing = 2;
+    public int weatherOffsetY = 0;
+    public String weatherText = "24°C";
+    public String weatherIcon = "";
+    public String weatherFont = "default";
+
+    // Block 1: Temperature (Battery + CPU)
+    public boolean tempInfoShow = true;
+    public boolean tempInfoBattery = true;
+    public boolean tempInfoCpu = true;
+    public String tempInfoBatteryLabel = "Pin ";
+    public String tempInfoCpuLabel = "CPU ";
+    public String tempInfoUnit = "°C"; // "°C", "°", ""
+    public boolean tempInfoBatteryDecimal = true;
+    public boolean tempInfoTwoRows = true;
+    public int tempInfoLineSpacing = 88; // 60..130 (%)
+    public int tempInfoSize = 8;
+    public boolean tempInfoBold = false;
+    public int tempInfoSpacing = 2;
+    public int tempInfoOffsetY = 0;
+    public int tempInfoColor = 0;
+    public int tempInfoBatteryColor = 0;
+    public int tempInfoCpuColor = 0;
+
+    // Block 2: Power (mA + W)
+    public boolean powerInfoShow = true;
+    public boolean powerInfoCurrent = true;
+    public boolean powerInfoWatt = true;
+    public String powerInfoCurrentUnit = "mA"; // "mA", "A", ""
+    public String powerInfoWattUnit = "W";     // "W", "w", ""
+    public boolean powerInfoShowSign = false;
+    public boolean powerInfoWattDecimal = true;
+    public boolean powerInfoChargingOnly = false;
+    public boolean powerInfoTwoRows = true;
+    public int powerInfoLineSpacing = 88;
+    public int powerInfoSize = 8;
+    public boolean powerInfoBold = false;
+    public int powerInfoSpacing = 2;
+    public int powerInfoOffsetY = 0;
+    public int powerInfoColor = 0;
+    public int powerInfoCurrentColor = 0;
+    public int powerInfoWattColor = 0;
+
+    // Notification Icons
+    public boolean notifReverseOrder = false;
+    public boolean notifColored = true;
+    public int notifColor = 0;
+    public int notifSize = 100;
+    public int notifScale = 100;
+    public int notifSpacing = 0;
+    public int notifOffsetY = 0;
+
+    // Status Icons
+    public int statusIconsColor = 0;
+    public int statusIconsSize = 100;
+    public int statusIconsScale = 100;
+    public int statusIconsSpacing = 0; // -6..16
+    public int statusIconsOffsetY = 0;
+    public boolean hideAlarm = false;
+    public boolean hideBluetooth = false;
+    public boolean hideNfc = false;
+    public boolean hideVpn = false;
+    public boolean hideHeadset = false;
+    public boolean hideMute = false;
+    public boolean hidePrivacyDots = false;
+
+    // Icon Background Pill
+    public boolean iconBgEnabled = false;
+    public int iconBgColor = 0x66000000;
+    public int iconBgCornerRadius = 10;
+
+    // Dynamic Island
+    public int islandScale = 100;
+    public int islandOffsetY = 0;
+
+    public static Config fromJson(String jsonStr) {
+        Config c = new Config();
+        if (jsonStr == null || jsonStr.trim().isEmpty()) return c;
+        try {
+            JSONObject root = new JSONObject(jsonStr);
+            c.enabled = root.optBoolean("enabled", c.enabled);
+
+            JSONObject dr = root.optJSONObject("dualRow");
+            if (dr != null) {
+                c.dualRowEnabled = dr.optBoolean("enabled", c.dualRowEnabled);
+                c.statusBarHeightPx = clamp(dr.optInt("heightPx", c.statusBarHeightPx), 0, 200);
+                c.marginTop = clamp(dr.optInt("marginTop", c.marginTop), 0, 40);
+                c.marginHoriz = clamp(dr.optInt("marginHoriz", c.marginHoriz), 0, 60);
+                c.marginCorners = clamp(dr.optInt("marginCorners", c.marginCorners), 0, 100);
+                c.row1MarginLeft = clamp(dr.optInt("row1MarginLeft", c.row1MarginLeft), 0, 100);
+                c.row1MarginRight = clamp(dr.optInt("row1MarginRight", c.row1MarginRight), 0, 100);
+                c.row2MarginLeft = clamp(dr.optInt("row2MarginLeft", c.row2MarginLeft), 0, 100);
+                c.row2MarginRight = clamp(dr.optInt("row2MarginRight", c.row2MarginRight), 0, 100);
+                c.rowGap = clamp(dr.optInt("rowGap", c.rowGap), -10, 24);
+                c.slotGap = clamp(dr.optInt("slotGap", c.slotGap), 0, 16);
+                c.leftRatio = clamp(dr.optInt("leftRatio", c.leftRatio), 25, 75);
+                c.clockSpan2Rows = dr.optBoolean("clockSpan2Rows", c.clockSpan2Rows);
+                c.cameraLocation = dr.optString("cameraLocation", c.cameraLocation);
+                c.cameraPosition = dr.optString("cameraPosition", c.cameraPosition);
+                c.cameraWidth = clamp(dr.optInt("cameraWidth", c.cameraWidth), 0, 200);
+                c.showCenterWhenIsland = dr.optBoolean("showCenterWhenIsland", c.showCenterWhenIsland);
+                c.showOnLockscreen = dr.optBoolean("showOnLockscreen", c.showOnLockscreen);
+                if (dr.has("controlCenterBarMode")) {
+                    c.controlCenterBarMode = dr.optString("controlCenterBarMode", c.controlCenterBarMode);
+                } else if (dr.has("hideControlCenterFakeBar")) {
+                    c.controlCenterBarMode = dr.optBoolean("hideControlCenterFakeBar", true) ? "smart" : "off";
+                }
+            }
+
+            JSONObject ly = root.optJSONObject("layout");
+            if (ly != null) {
+                c.topLeft = readStringList(ly.optJSONArray("topLeft"), c.topLeft);
+                c.bottomLeft = readStringList(ly.optJSONArray("bottomLeft"), c.bottomLeft);
+                c.topRight = readStringList(ly.optJSONArray("topRight"), c.topRight);
+                c.bottomRight = readStringList(ly.optJSONArray("bottomRight"), c.bottomRight);
+                c.center = readStringList(ly.optJSONArray("center"), c.center);
+            }
+
+            JSONObject sig = root.optJSONObject("signal");
+            if (sig != null) {
+                c.dualRowSignal = sig.optBoolean("dualRowSignal", c.dualRowSignal);
+                c.signalStyle = sig.optString("style", c.signalStyle);
+                c.signalScale = clamp(sig.optInt("scale", c.signalScale), 50, 160);
+                c.signalOffsetY = clamp(sig.optInt("offsetY", c.signalOffsetY), -20, 20);
+                c.signalSpacing = clamp(sig.optInt("spacing", c.signalSpacing), -4, 16);
+                c.hideMobileType = sig.optBoolean("hideMobileType", c.hideMobileType);
+                c.mobileTypeSize = clamp(sig.optInt("typeSize", c.mobileTypeSize), 7, 18);
+                c.mobileTypeBold = sig.optBoolean("typeBold", c.mobileTypeBold);
+                c.mobileTypeColor = parseColor(sig.optString("typeColor", ""), c.mobileTypeColor);
+                c.mobileTypeGap = clamp(sig.optInt("typeGap", c.mobileTypeGap), 0, 12);
+                c.mobileTypeOffsetY = clamp(sig.optInt("typeOffsetY", c.mobileTypeOffsetY), -10, 10);
+                c.showDbm = sig.optBoolean("showDbm", c.showDbm);
+                c.dbmTwoRows = sig.optBoolean("dbmTwoRows", c.dbmTwoRows);
+                c.dbmFontSize = clamp(sig.optInt("dbmFontSize", c.dbmFontSize), 6, 16);
+                c.dbmColor = parseColor(sig.optString("dbmColor", ""), c.dbmColor);
+                c.hideVolte = sig.optBoolean("hideVolte", c.hideVolte);
+                c.hideVowifi = sig.optBoolean("hideVowifi", c.hideVowifi);
+                c.hideWifiActivity = sig.optBoolean("hideWifiActivity", c.hideWifiActivity);
+                c.networkColor = parseColor(sig.optString("color", ""), c.networkColor);
+                c.sim2Color = parseColor(sig.optString("sim2Color", ""), c.sim2Color);
+                c.wifiColor = parseColor(sig.optString("wifiColor", ""), c.wifiColor);
+                c.wifiScale = clamp(sig.optInt("wifiScale", c.wifiScale), 50, 160);
+                c.wifiOffsetY = clamp(sig.optInt("wifiOffsetY", c.wifiOffsetY), -14, 14);
+                c.wifiSpacing = clamp(sig.optInt("wifiSpacing", c.wifiSpacing), -4, 16);
+            }
+
+            JSONObject bat = root.optJSONObject("battery");
+            if (bat != null) {
+                c.batteryBarEnabled = bat.optBoolean("barEnabled", c.batteryBarEnabled);
+                c.batteryBarLockscreen = bat.optBoolean("barLockscreen", c.batteryBarLockscreen);
+                c.batteryBarAnimateCharging = bat.optBoolean("barAnimateCharging", c.batteryBarAnimateCharging);
+                c.batteryBarStyle = bat.optString("barStyle", c.batteryBarStyle);
+                c.batteryBarThickness = clamp(bat.optInt("barThickness", c.batteryBarThickness), 1, 10);
+                c.batteryBarColor = parseColor(bat.optString("barColor", ""), c.batteryBarColor);
+                c.batteryBarChargingColor = parseColor(bat.optString("barChargingColor", ""), c.batteryBarChargingColor);
+                c.batteryBarLowColor = parseColor(bat.optString("barLowColor", ""), c.batteryBarLowColor);
+                c.batteryBarGradient = bat.optBoolean("barGradient", c.batteryBarGradient);
+                c.batteryBarGradMiddle = parseColor(bat.optString("barGradMiddle", ""), c.batteryBarGradMiddle);
+                c.batteryBarGradEdge = parseColor(bat.optString("barGradEdge", ""), c.batteryBarGradEdge);
+                c.batteryBarGradShade = parseColor(bat.optString("barGradShade", ""), c.batteryBarGradShade);
+
+                c.batteryShowIcon = bat.optBoolean("showIcon", c.batteryShowIcon);
+                c.batteryPercentMode = bat.optString("percentMode", c.batteryPercentMode);
+                c.batteryIconStyle = bat.optString("iconStyle", c.batteryIconStyle);
+                c.batteryIconSize = clamp(bat.optInt("iconSize", c.batteryIconSize), 50, 160);
+                c.batteryIconScale = clamp(bat.optInt("iconScale", c.batteryIconScale), 50, 160);
+                c.batteryIconSpacing = clamp(bat.optInt("iconSpacing", c.batteryIconSpacing), -4, 24);
+                c.batteryOffsetY = clamp(bat.optInt("offsetY", c.batteryOffsetY), -14, 14);
+                c.batteryPercentSize = clamp(bat.optInt("percentSize", c.batteryPercentSize), 7, 20);
+                c.batteryPercentSpacing = clamp(bat.optInt("percentSpacing", c.batteryPercentSpacing), 0, 24);
+                c.batteryPercentColor = parseColor(bat.optString("percentColor", ""), c.batteryPercentColor);
+                c.batteryChargeIconSize = clamp(bat.optInt("chargeIconSize", c.batteryChargeIconSize), 50, 160);
+                c.batteryChargeIconColor = parseColor(bat.optString("chargeIconColor", ""), c.batteryChargeIconColor);
+                c.batteryHidePercentSign = bat.optBoolean("hidePercentSign", c.batteryHidePercentSign);
+                c.batteryColor20 = parseColor(bat.optString("color20", ""), c.batteryColor20);
+                c.batteryColor40 = parseColor(bat.optString("color40", ""), c.batteryColor40);
+                c.batteryColor60 = parseColor(bat.optString("color60", ""), c.batteryColor60);
+                c.batteryColor80 = parseColor(bat.optString("color80", ""), c.batteryColor80);
+                c.batteryColor100 = parseColor(bat.optString("color100", ""), c.batteryColor100);
+                c.batteryInsideTextColor = parseColor(bat.optString("insideTextColor", ""), c.batteryInsideTextColor);
+            }
+
+            JSONObject clk = root.optJSONObject("clock");
+            if (clk != null) {
+                c.clockShow = clk.optBoolean("show", c.clockShow);
+                c.clockSize = clamp(clk.optInt("size", c.clockSize), 8, 24);
+                c.clockSpacing = clamp(clk.optInt("spacing", c.clockSpacing), 0, 30);
+                c.clockColor = parseColor(clk.optString("color", ""), c.clockColor);
+                c.clockFont = clk.optString("font", clk.optBoolean("bold", true) ? "bold" : "default");
+                c.clockShowSeconds = clk.optBoolean("showSeconds", c.clockShowSeconds);
+                c.clock24h = clk.optBoolean("format24h", c.clock24h);
+                c.clockLeadingZero = clk.optBoolean("leadingZero", c.clockLeadingZero);
+                c.clockBlinkingColon = clk.optBoolean("blinkingColon", c.clockBlinkingColon);
+                c.clockDigitsAnim = clk.optString("digitsAnim", c.clockDigitsAnim);
+                c.clockOffsetY = clamp(clk.optInt("offsetY", c.clockOffsetY), -20, 20);
+            }
+
+            JSONObject dt = root.optJSONObject("date");
+            if (dt != null) {
+                c.dateShow = dt.optBoolean("show", c.dateShow);
+                c.dateColor = parseColor(dt.optString("color", ""), c.dateColor);
+                c.dateSize = clamp(dt.optInt("size", c.dateSize), 7, 18);
+                c.dateSpacing = clamp(dt.optInt("spacing", c.dateSpacing), 0, 30);
+                c.dateOffsetY = clamp(dt.optInt("offsetY", c.dateOffsetY), -14, 14);
+                c.dateFont = dt.optString("font", dt.optBoolean("bold", false) ? "bold" : "default");
+                c.dateCustomFormatEnabled = dt.optBoolean("customFormatEnabled", c.dateCustomFormatEnabled);
+                c.dateFormat = dt.optString("format", c.dateFormat);
+            }
+
+            JSONObject ns = root.optJSONObject("netspeed");
+            if (ns != null) {
+                c.netspeedStyle = ns.optString("style", c.netspeedStyle);
+                c.netspeedSize = clamp(ns.optInt("size", c.netspeedSize), 6, 18);
+                c.netspeedSpacing = clamp(ns.optInt("spacing", c.netspeedSpacing), 0, 30);
+                c.netspeedOffsetY = clamp(ns.optInt("offsetY", c.netspeedOffsetY), -14, 14);
+                c.netspeedVerticalHeight = clamp(ns.optInt("verticalHeight", c.netspeedVerticalHeight), 10, 100);
+                c.netspeedColor = parseColor(ns.optString("color", ""), c.netspeedColor);
+                c.netspeedUpColor = parseColor(ns.optString("upColor", ""), c.netspeedUpColor);
+                c.netspeedDownColor = parseColor(ns.optString("downColor", ""), c.netspeedDownColor);
+                c.netspeedIntervalMs = clamp(ns.optInt("intervalMs", c.netspeedIntervalMs), 500, 5000);
+                c.netspeedHideZero = ns.optBoolean("hideZero", c.netspeedHideZero);
+                c.netspeedFont = ns.optString("font", ns.optBoolean("bold", false) ? "bold" : "default");
+            }
+
+            JSONObject wt = root.optJSONObject("weather");
+            if (wt != null) {
+                c.weatherShow = wt.optBoolean("show", c.weatherShow);
+                c.weatherAnimEnabled = wt.optBoolean("animEnabled", c.weatherAnimEnabled);
+                c.weatherAnimStyle = wt.optString("animStyle", c.weatherAnimStyle);
+                c.weatherColor = parseColor(wt.optString("color", ""), c.weatherColor);
+                c.weatherSize = clamp(wt.optInt("size", c.weatherSize), 7, 18);
+                c.weatherSpacing = clamp(wt.optInt("spacing", c.weatherSpacing), 0, 30);
+                c.weatherOffsetY = clamp(wt.optInt("offsetY", c.weatherOffsetY), -14, 14);
+                c.weatherText = wt.optString("text", c.weatherText);
+                c.weatherIcon = wt.optString("icon", c.weatherIcon);
+                c.weatherFont = wt.optString("font", c.weatherFont);
+            }
+
+            JSONObject ti = root.optJSONObject("tempInfo");
+            if (ti != null) {
+                c.tempInfoShow = ti.optBoolean("show", c.tempInfoShow);
+                c.tempInfoBattery = ti.optBoolean("batteryTemp", c.tempInfoBattery);
+                c.tempInfoCpu = ti.optBoolean("cpuTemp", c.tempInfoCpu);
+                if (ti.has("batteryLabel")) {
+                    c.tempInfoBatteryLabel = ti.optString("batteryLabel", c.tempInfoBatteryLabel);
+                } else if (ti.has("showLabel") && !ti.optBoolean("showLabel", true)) {
+                    c.tempInfoBatteryLabel = "";
+                }
+                if (ti.has("cpuLabel")) {
+                    c.tempInfoCpuLabel = ti.optString("cpuLabel", c.tempInfoCpuLabel);
+                } else if (ti.has("showLabel") && !ti.optBoolean("showLabel", true)) {
+                    c.tempInfoCpuLabel = "";
+                }
+                c.tempInfoUnit = ti.optString("unit", c.tempInfoUnit);
+                c.tempInfoBatteryDecimal = ti.optBoolean("batteryDecimal", c.tempInfoBatteryDecimal);
+                c.tempInfoTwoRows = ti.optBoolean("twoRows", c.tempInfoTwoRows);
+                c.tempInfoLineSpacing = clamp(ti.optInt("lineSpacing", c.tempInfoLineSpacing), 60, 130);
+                c.tempInfoSize = clamp(ti.optInt("size", c.tempInfoSize), 6, 16);
+                c.tempInfoBold = ti.optBoolean("bold", c.tempInfoBold);
+                c.tempInfoSpacing = clamp(ti.optInt("spacing", c.tempInfoSpacing), 0, 16);
+                c.tempInfoOffsetY = clamp(ti.optInt("offsetY", c.tempInfoOffsetY), -14, 14);
+                c.tempInfoColor = parseColor(ti.optString("color", ""), c.tempInfoColor);
+                c.tempInfoBatteryColor = parseColor(ti.optString("batteryColor", ""), c.tempInfoBatteryColor);
+                c.tempInfoCpuColor = parseColor(ti.optString("cpuColor", ""), c.tempInfoCpuColor);
+            }
+
+            JSONObject pi = root.optJSONObject("powerInfo");
+            if (pi != null) {
+                c.powerInfoShow = pi.optBoolean("show", c.powerInfoShow);
+                c.powerInfoCurrent = pi.optBoolean("current", c.powerInfoCurrent);
+                c.powerInfoWatt = pi.optBoolean("watt", c.powerInfoWatt);
+                c.powerInfoCurrentUnit = pi.optString("currentUnit", c.powerInfoCurrentUnit);
+                c.powerInfoWattUnit = pi.optString("wattUnit", c.powerInfoWattUnit);
+                c.powerInfoShowSign = pi.optBoolean("showSign", c.powerInfoShowSign);
+                c.powerInfoWattDecimal = pi.optBoolean("wattDecimal", c.powerInfoWattDecimal);
+                c.powerInfoChargingOnly = pi.optBoolean("chargingOnly", c.powerInfoChargingOnly);
+                c.powerInfoTwoRows = pi.optBoolean("twoRows", c.powerInfoTwoRows);
+                c.powerInfoLineSpacing = clamp(pi.optInt("lineSpacing", c.powerInfoLineSpacing), 60, 130);
+                c.powerInfoSize = clamp(pi.optInt("size", c.powerInfoSize), 6, 16);
+                c.powerInfoBold = pi.optBoolean("bold", c.powerInfoBold);
+                c.powerInfoSpacing = clamp(pi.optInt("spacing", c.powerInfoSpacing), 0, 16);
+                c.powerInfoOffsetY = clamp(pi.optInt("offsetY", c.powerInfoOffsetY), -14, 14);
+                c.powerInfoColor = parseColor(pi.optString("color", ""), c.powerInfoColor);
+                c.powerInfoCurrentColor = parseColor(pi.optString("currentColor", ""), c.powerInfoCurrentColor);
+                c.powerInfoWattColor = parseColor(pi.optString("wattColor", ""), c.powerInfoWattColor);
+            }
+
+            JSONObject nf = root.optJSONObject("notifications");
+            if (nf != null) {
+                c.notifReverseOrder = nf.optBoolean("reverseOrder", c.notifReverseOrder);
+                c.notifColored = nf.optBoolean("colored", c.notifColored);
+                c.notifColor = parseColor(nf.optString("color", ""), c.notifColor);
+                c.notifSize = clamp(nf.optInt("size", c.notifSize), 50, 160);
+                c.notifScale = clamp(nf.optInt("scale", c.notifScale), 50, 160);
+                c.notifSpacing = clamp(nf.optInt("spacing", c.notifSpacing), 0, 20);
+                c.notifOffsetY = clamp(nf.optInt("offsetY", c.notifOffsetY), -14, 14);
+            }
+
+            JSONObject si = root.optJSONObject("statusIcons");
+            if (si != null) {
+                c.statusIconsColor = parseColor(si.optString("color", ""), c.statusIconsColor);
+                c.statusIconsSize = clamp(si.optInt("size", c.statusIconsSize), 50, 160);
+                c.statusIconsScale = clamp(si.optInt("scale", c.statusIconsScale), 50, 160);
+                c.statusIconsSpacing = clamp(si.optInt("spacing", c.statusIconsSpacing), -6, 16);
+                c.statusIconsOffsetY = clamp(si.optInt("offsetY", c.statusIconsOffsetY), -14, 14);
+                c.hideAlarm = si.optBoolean("hideAlarm", c.hideAlarm);
+                c.hideBluetooth = si.optBoolean("hideBluetooth", c.hideBluetooth);
+                c.hideNfc = si.optBoolean("hideNfc", c.hideNfc);
+                c.hideVpn = si.optBoolean("hideVpn", c.hideVpn);
+                c.hideHeadset = si.optBoolean("hideHeadset", c.hideHeadset);
+                c.hideMute = si.optBoolean("hideMute", c.hideMute);
+                c.hidePrivacyDots = si.optBoolean("hidePrivacyDots", c.hidePrivacyDots);
+            }
+
+            JSONObject bg = root.optJSONObject("iconBg");
+            if (bg != null) {
+                c.iconBgEnabled = bg.optBoolean("enabled", c.iconBgEnabled);
+                c.iconBgColor = parseColor(bg.optString("color", ""), c.iconBgColor);
+                c.iconBgCornerRadius = clamp(bg.optInt("cornerRadius", c.iconBgCornerRadius), 0, 30);
+            }
+
+            JSONObject isl = root.optJSONObject("island");
+            if (isl != null) {
+                c.islandScale = clamp(isl.optInt("scale", c.islandScale), 50, 150);
+                c.islandOffsetY = clamp(isl.optInt("offsetY", c.islandOffsetY), -30, 30);
+            }
+        } catch (Throwable ignored) {
+        }
+        return c;
+    }
+
+    private static List<String> readStringList(JSONArray arr, List<String> fallback) {
+        if (arr == null) return fallback;
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            String v = arr.optString(i, "");
+            if ("device_info".equals(v)) {
+                out.add("temp_info");
+                out.add("power_info");
+            } else if (!v.isEmpty()) {
+                out.add(v);
+            }
+        }
+        return out;
+    }
+
+    private static int clamp(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    public static int parseColor(String hex, int fallback) {
+        if (hex == null || hex.trim().isEmpty()) return fallback;
+        String s = hex.trim();
+        if (s.equalsIgnoreCase("auto") || s.equalsIgnoreCase("#00000000") || s.equalsIgnoreCase("00000000")) return 0;
+        try {
+            if (!s.startsWith("#")) s = "#" + s;
+            return Color.parseColor(s);
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+}

@@ -1,0 +1,1950 @@
+package com.hyperstatusbar;
+
+import android.app.Application;
+import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.PorterDuff;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.os.BatteryManager;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.Space;
+import android.widget.TextView;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Core controller running inside com.android.systemui.
+ * Mounts cleanly inside FrameLayout id/status_bar_icons (full screen width, bypassing stock
+ * cutout_space_view and stock paddings), renders crisp 2-row 4-quadrant layout with hard camera
+ * cutout walls, mirrors filtered status icons with zero duplication, and supports instant live reload.
+ */
+public class StatusBarController {
+    private static final String TAG = "HyperStatusBar";
+    public static final String ACTION_RELOAD = "com.hyperstatusbar.RELOAD_CONFIG";
+    private static final String SHARED_CONFIG_FILE = "/data/local/tmp/hyperstatusbar_config.json";
+    private static final String OVERLAY_TAG = "hyperstatusbar_root_overlay";
+    private static final String BATBAR_TAG = "hyperstatusbar_battery_bar";
+    private static final String WEATHER_ANIM_TAG = "hyperstatusbar_weather_anim";
+    private static final String KEYGUARD_MIRROR_TAG = "hyperstatusbar_keyguard_mirror";
+
+    private final Application app;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Handler bgHandler;
+    private Config cfg;
+
+    private ViewGroup statusBarRoot;
+    private FrameLayout statusBarIconsFrame; // id/status_bar_icons (full width FrameLayout!)
+    private ViewGroup statusBarContents;     // id/status_bar_contents (hidden cleanly when active)
+    private ViewGroup keyguardStatusBar;     // MiuiKeyguardStatusBarView (Lockscreen + Notification Shade transition)
+    private View keyguardStatusBarContent;   // id/keyguard_status_bar_content
+    private TextView keyguardTintSource;     // carrier/clock TextView inside keyguard bar for accurate adaptive tint
+    private View keyguardStockBattery;       // id/battery inside keyguard bar for lockscreen/shade battery tint
+    private KeyguardMirrorView keyguardMirrorView;
+    private View controlCenterFakeBar;       // ControlCenterFakeStatusIcons (id/normal_fake_control_center_status_bar)
+    private View controlCenterStockBar;      // ControlCenterStatusBarIcon (id/normal_control_center_status_bar)
+    private View ccStockStatusIcons;         // id/statusIcons inside normal_control_center_status_bar
+    private View ccIosRotIcon;               // com.kashi.ios.IosRotIcon sibling (same row as status icons)
+    private View ccIosSimLine2;              // lower com.kashi.ios.IosSimLine sibling (same row as status icons)
+    private View ccIosBatteryView;           // com.kashi.ios.IosBatteryView sibling (fallback anchor)
+    private int lastCcHeaderChildCount = -1;
+    private final int[] tmpAnchorLoc = new int[2];
+    private final int[] tmpIconLoc = new int[2];
+    private ViewTreeObserver.OnPreDrawListener ccStockPreDrawListener;
+    private boolean ccStockListenerPromoted = false;
+    private int[] origKeyguardPad = null;
+    private int origKeyguardHeight = -1;
+    private boolean statusBarPreDrawHooked = false;
+    private boolean keyguardPreDrawHooked = false;
+    private boolean ccFakePreDrawHooked = false;
+    private boolean ccStockPreDrawHooked = false;
+
+    private int originalStatusBarHeight = -1;
+    private int[] origRootPad = null;
+    private int[] origIconsPad = null;
+    private int[] origParentPad = null;
+    private boolean loggedBounds = false;
+    private boolean screenOn = true;
+    private boolean immersivePaused = false;
+    private int hiddenTickCount = 0;
+
+    // Reflection method caches (populated once per View class -> zero reflection overhead!)
+    private final Map<Class<?>, Method> slotMethodCache = new HashMap<>();
+    private final Map<Class<?>, Method> visStateMethodCache = new HashMap<>();
+    private String lastNotifStyleSig = "";
+
+    private LinearLayout hyperRoot;
+    private LinearLayout topLeftBox, bottomLeftBox, centerBox, topRightBox, bottomRightBox;
+    private LinearLayout filteredStatusIconsBox;
+
+    private StatusBarWidgets widgets;
+    private DualSignalView dualSignalView;
+    private CustomWifiView customWifiView;
+    private CustomBatteryView customBatteryView;
+    private StockBatteryMirrorView stockBatteryMirrorView;
+    private BatteryBarView batteryBarView;
+    private WeatherAnimView weatherAnimView;
+    private SignalMonitor signalMonitor;
+
+    // Stock views inside MiuiPhoneStatusBarView
+    private View stockClock;
+    private View stockNotifArea;
+    private ViewGroup stockStatusIcons;
+    private View stockBattery;
+    private View stockPrivacyArea;
+
+    private final Map<View, ViewGroup> origParents = new HashMap<>();
+    private final Map<View, Integer> origIndices = new HashMap<>();
+    private final Map<View, ViewGroup.LayoutParams> origLps = new HashMap<>();
+
+    private int lastDetectedTint = 0xFFFFFFFF;
+    private int batteryLevel = 100;
+    private boolean batteryCharging = false;
+    private KeyguardManager keyguardManager;
+    private String lastStatusIconsSignature = "";
+
+    private final Runnable watcherTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!screenOn) return;
+            try {
+                ensureAttached();
+                if (cfg.enabled && statusBarRoot != null) {
+                    if (isStatusBarHiddenForFullscreen()) {
+                        hiddenTickCount++;
+                        if (hiddenTickCount >= 2 && !immersivePaused) {
+                            enterImmersivePause();
+                        }
+                        if (immersivePaused) {
+                            mainHandler.postDelayed(this, 1500);
+                            return;
+                        }
+                    } else {
+                        hiddenTickCount = 0;
+                        if (immersivePaused) {
+                            exitImmersivePause();
+                        }
+                    }
+
+                    enforceZeroHostEdgePadding();
+                    enforceStockContentsHidden();
+                    syncKeyguardVisibility();
+                    syncAdaptiveTint();
+                    if (stockBatteryMirrorView != null && "default".equals(cfg.batteryIconStyle)) {
+                        syncStockBatterySource();
+                        if (stockBatteryMirrorView.refreshIfChanged()) {
+                            invalidateKeyguardMirror();
+                        }
+                    }
+                    syncFilteredStatusIcons();
+                    styleNotifArea();
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "Watcher error: " + t.getMessage());
+            }
+            if (screenOn) {
+                mainHandler.postDelayed(this, 1000);
+            }
+        }
+    };
+
+    private final Runnable resumeVisualAnimTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!screenOn || immersivePaused) return;
+            if (batteryBarView != null) batteryBarView.setScreenOn(true);
+            if (weatherAnimView != null) weatherAnimView.setScreenOn(true);
+            invalidateKeyguardMirror();
+        }
+    };
+
+    public StatusBarController(Application app, String initialConfigJson) {
+        this.app = app;
+        this.cfg = Config.fromJson(initialConfigJson);
+        this.keyguardManager = (KeyguardManager) app.getSystemService(Context.KEYGUARD_SERVICE);
+        PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
+        this.screenOn = (pm == null || pm.isInteractive());
+
+        HandlerThread ht = new HandlerThread("HyperSB-IO", android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        ht.start();
+        this.bgHandler = new Handler(ht.getLooper());
+    }
+
+    public void start() {
+        registerReceivers();
+        mainHandler.post(() -> {
+            widgets = new StatusBarWidgets(app, mainHandler, bgHandler);
+            widgets.setOnVisualUpdate(this::invalidateKeyguardMirror);
+            widgets.clockView.setOnFrameCallback(this::invalidateKeyguardMirror);
+            dualSignalView = new DualSignalView(app);
+            customWifiView = new CustomWifiView(app);
+            customWifiView.setOnVisualUpdate(this::invalidateKeyguardMirror);
+            customBatteryView = new CustomBatteryView(app);
+            stockBatteryMirrorView = new StockBatteryMirrorView(app);
+            batteryBarView = new BatteryBarView(app);
+            batteryBarView.setOnFrameCallback(this::invalidateKeyguardMirror);
+            weatherAnimView = new WeatherAnimView(app, mainHandler);
+            weatherAnimView.setOnFrameCallback(this::invalidateKeyguardMirror);
+            filteredStatusIconsBox = makeRowBox(Gravity.CENTER_VERTICAL);
+            filteredStatusIconsBox.setClipChildren(false);
+            filteredStatusIconsBox.setClipToPadding(false);
+            signalMonitor = new SignalMonitor(app, mainHandler, bgHandler, (s1, s2, has2, d1, d2, net) -> {
+                dualSignalView.updateSignal(s1, s2, has2, d1, d2, net);
+                invalidateKeyguardMirror();
+            });
+            widgets.start();
+            signalMonitor.start();
+            customWifiView.startMonitoring(mainHandler, bgHandler);
+            ensureAttached();
+            if (!screenOn) {
+                onScreenOff();
+            } else {
+                mainHandler.postDelayed(watcherTask, 1000);
+            }
+        });
+    }
+
+    private void registerReceivers() {
+        IntentFilter reloadFilter = new IntentFilter(ACTION_RELOAD);
+        BroadcastReceiver reloadReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                String json = intent.getStringExtra("config_json");
+                if (json == null || json.isEmpty()) {
+                    String path = intent.getStringExtra("config_path");
+                    json = readFileText(path != null && !path.isEmpty() ? path : SHARED_CONFIG_FILE);
+                }
+                if (json != null && !json.isEmpty()) {
+                    Log.i(TAG, "Live config reload (" + json.length() + " bytes)");
+                    cfg = Config.fromJson(json);
+                    boolean demoClock = intent.getBooleanExtra("demo_clock", false);
+                    mainHandler.post(() -> {
+                        applyAll();
+                        if (demoClock && widgets != null) {
+                            widgets.triggerClockDemoAnim();
+                        }
+                    });
+                }
+            }
+        };
+        try {
+            app.registerReceiver(reloadReceiver, reloadFilter, Context.RECEIVER_EXPORTED);
+        } catch (Throwable t) {
+            app.registerReceiver(reloadReceiver, reloadFilter);
+        }
+
+        IntentFilter batFilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+        BroadcastReceiver batReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                int lv = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                int sc = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                int st = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                int temp = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0);
+                int volt = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0);
+                if (lv >= 0 && sc > 0) batteryLevel = (lv * 100) / sc;
+                batteryCharging = (st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL);
+                if (widgets != null) widgets.setBatteryTelemetry(batteryCharging, temp, volt);
+                if (customBatteryView != null) customBatteryView.updateBattery(batteryLevel, batteryCharging);
+                if (batteryBarView != null) batteryBarView.updateBattery(batteryLevel, batteryCharging);
+                if (screenOn) {
+                    if (stockBatteryMirrorView != null) {
+                        mainHandler.postDelayed(() -> {
+                            if (!screenOn) return;
+                            stockBatteryMirrorView.refresh();
+                            invalidateKeyguardMirror();
+                        }, 120);
+                    }
+                    invalidateKeyguardMirror();
+                }
+            }
+        };
+        Intent sticky = app.registerReceiver(batReceiver, batFilter);
+        if (sticky != null) batReceiver.onReceive(app, sticky);
+
+        // Zero-drain Screen-Off pause + Zero-lag staggered Screen-On resume + instant lock/unlock sync
+        IntentFilter kgFilter = new IntentFilter();
+        kgFilter.addAction(Intent.ACTION_USER_PRESENT);
+        kgFilter.addAction(Intent.ACTION_SCREEN_ON);
+        kgFilter.addAction(Intent.ACTION_SCREEN_OFF);
+        app.registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                String act = intent != null ? intent.getAction() : null;
+                if (Intent.ACTION_SCREEN_OFF.equals(act)) {
+                    mainHandler.post(() -> onScreenOff());
+                } else if (Intent.ACTION_SCREEN_ON.equals(act)) {
+                    mainHandler.post(() -> onScreenOn());
+                } else if (Intent.ACTION_USER_PRESENT.equals(act)) {
+                    mainHandler.post(() -> {
+                        syncKeyguardVisibility();
+                        syncAdaptiveTint();
+                        syncStockBatterySource();
+                        invalidateKeyguardMirror();
+                    });
+                }
+            }
+        }, kgFilter);
+    }
+
+    private boolean isStatusBarHiddenForFullscreen() {
+        if (statusBarRoot == null) return false;
+        boolean sbHidden = !statusBarRoot.isShown()
+            || statusBarRoot.getWindowVisibility() != View.VISIBLE
+            || statusBarRoot.getVisibility() != View.VISIBLE;
+        if (!sbHidden) return false;
+        if (isKeyguardBarVisible()) return false;
+        if (controlCenterStockBar != null && controlCenterStockBar.getParent() instanceof View
+                && ((View) controlCenterStockBar.getParent()).getVisibility() == View.VISIBLE) {
+            return false;
+        }
+        return true;
+    }
+
+    private void enterImmersivePause() {
+        if (immersivePaused) return;
+        immersivePaused = true;
+        mainHandler.removeCallbacks(resumeVisualAnimTask);
+        if (widgets != null) widgets.pauseForScreenOff();
+        if (signalMonitor != null) signalMonitor.pauseForScreenOff();
+        if (weatherAnimView != null) weatherAnimView.setScreenOn(false);
+        if (batteryBarView != null) batteryBarView.setScreenOn(false);
+    }
+
+    private void exitImmersivePause() {
+        if (!immersivePaused) return;
+        immersivePaused = false;
+        hiddenTickCount = 0;
+        if (!screenOn) return;
+        if (widgets != null) widgets.resumeForScreenOn();
+        if (stockBatteryMirrorView != null) stockBatteryMirrorView.refresh();
+        mainHandler.postDelayed(resumeVisualAnimTask, 120L);
+        if (signalMonitor != null) signalMonitor.resumeForScreenOn(200L);
+        if (customWifiView != null) customWifiView.pollWifiAsync();
+    }
+
+    private void onScreenOff() {
+        screenOn = false;
+        immersivePaused = false;
+        hiddenTickCount = 0;
+        mainHandler.removeCallbacks(watcherTask);
+        mainHandler.removeCallbacks(resumeVisualAnimTask);
+        if (widgets != null) widgets.pauseForScreenOff();
+        if (signalMonitor != null) signalMonitor.pauseForScreenOff();
+        if (weatherAnimView != null) weatherAnimView.setScreenOn(false);
+        if (batteryBarView != null) batteryBarView.setScreenOn(false);
+        if (!cfg.showOnLockscreen) {
+            restoreKeyguardStockContent();
+        }
+    }
+
+    private void onScreenOn() {
+        screenOn = true;
+        immersivePaused = false;
+        hiddenTickCount = 0;
+        mainHandler.removeCallbacks(watcherTask);
+        mainHandler.removeCallbacks(resumeVisualAnimTask);
+
+        // Step 1 (T+0ms, <0.3ms): instant lockscreen bar sync & clock refresh so wake frame is crisp with 0 jank
+        syncKeyguardVisibility();
+        syncAdaptiveTint();
+        syncStockBatterySource();
+        if (stockBatteryMirrorView != null) stockBatteryMirrorView.refresh();
+        if (widgets != null) widgets.resumeForScreenOn();
+        invalidateKeyguardMirror();
+
+        // Step 2 (T+140ms): resume charging pulse / weather animations past initial 120Hz wake frames
+        mainHandler.postDelayed(resumeVisualAnimTask, 140L);
+
+        // Step 3 (T+260ms): resume off-main-thread telephony & wifi sync past unlock burst
+        if (signalMonitor != null) signalMonitor.resumeForScreenOn(260L);
+        if (customWifiView != null) {
+            mainHandler.postDelayed(() -> {
+                if (screenOn && !immersivePaused) customWifiView.pollWifiAsync();
+            }, 260L);
+        }
+
+        // Step 4 (T+400ms): resume lightweight 1s watcher
+        mainHandler.postDelayed(watcherTask, 400L);
+    }
+
+    private boolean isOnLockscreen() {
+        boolean kmLocked = keyguardManager != null && keyguardManager.isKeyguardLocked();
+        return kmLocked || isKeyguardBarVisible();
+    }
+
+    private boolean shouldMirrorKeyguard() {
+        return cfg.enabled && cfg.showOnLockscreen;
+    }
+
+    private boolean isKeyguardBarVisible() {
+        return keyguardStatusBar != null
+            && keyguardStatusBar.isAttachedToWindow()
+            && keyguardStatusBar.getVisibility() == View.VISIBLE
+            && keyguardStatusBar.getAlpha() > 0.01f;
+    }
+
+    private void invalidateKeyguardMirror() {
+        if (keyguardMirrorView != null && shouldMirrorKeyguard() && isKeyguardBarVisible()) {
+            keyguardMirrorView.invalidate();
+        }
+    }
+
+    private void enforceStockContentsHidden() {
+        if (!cfg.enabled) return;
+        if (statusBarContents != null) {
+            if (statusBarContents.getVisibility() != View.INVISIBLE) {
+                statusBarContents.setVisibility(View.INVISIBLE);
+            }
+            if (statusBarContents.getAlpha() != 0f) {
+                statusBarContents.setAlpha(0f);
+            }
+        }
+        if (shouldMirrorKeyguard() && keyguardStatusBar != null) {
+            for (int i = 0; i < keyguardStatusBar.getChildCount(); i++) {
+                View ch = keyguardStatusBar.getChildAt(i);
+                if (ch == null || ch == keyguardMirrorView) continue;
+                if (ch.getVisibility() != View.INVISIBLE) {
+                    ch.setVisibility(View.INVISIBLE);
+                }
+                if (ch.getAlpha() != 0f) {
+                    ch.setAlpha(0f);
+                }
+            }
+        }
+        enforceControlCenterFakeHidden();
+    }
+
+    private void enforceControlCenterFakeHidden() {
+        String mode = cfg.controlCenterBarMode != null ? cfg.controlCenterBarMode : "smart";
+        boolean hideFake = cfg.enabled && !"off".equals(mode);
+        applyViewHiddenState(controlCenterFakeBar, hideFake);
+
+        if (controlCenterStockBar != null) {
+            if (!cfg.enabled || "off".equals(mode) || "hide_fake".equals(mode)) {
+                restoreTargetView(controlCenterStockBar);
+                restoreSmartCcChildren(controlCenterStockBar);
+            } else if ("hide_all".equals(mode)) {
+                applyViewHiddenState(controlCenterStockBar, true);
+            } else {
+                // "smart": keep normal_control_center_status_bar active so netspeed/BT/hotspot/mute stay in Control Center,
+                // cancel the mismatched jump-from-top animation by anchoring alpha & exact Y to the iOS header row,
+                // and mute duplicate stock Mobile/VoLTE/5G & Battery pill!
+                if (controlCenterStockBar.getVisibility() != View.VISIBLE) {
+                    controlCenterStockBar.setVisibility(View.VISIBLE);
+                }
+                if (controlCenterStockBar instanceof ViewGroup) {
+                    ViewGroup vg = (ViewGroup) controlCenterStockBar;
+                    for (int i = 0; i < vg.getChildCount(); i++) {
+                        View ch = vg.getChildAt(i);
+                        if (ch != null) {
+                            if (ch.getVisibility() != View.VISIBLE) ch.setVisibility(View.VISIBLE);
+                            if (ch.getAlpha() != 1f) ch.setAlpha(1f);
+                        }
+                    }
+                }
+                updateSmartCcBarState();
+            }
+        }
+    }
+
+    private void discoverCcIosAnchors(View ccStock) {
+        ccIosRotIcon = null;
+        ccIosSimLine2 = null;
+        ccIosBatteryView = null;
+        if (ccStock == null || !(ccStock.getParent() instanceof ViewGroup)) return;
+        ViewGroup header = (ViewGroup) ccStock.getParent();
+        lastCcHeaderChildCount = header.getChildCount();
+        View sim1 = null;
+        View sim2 = null;
+        for (int i = 0; i < header.getChildCount(); i++) {
+            View ch = header.getChildAt(i);
+            if (ch == null) continue;
+            String cls = ch.getClass().getName();
+            if (cls.contains("IosRotIcon")) {
+                ccIosRotIcon = ch;
+            } else if (cls.contains("IosBatteryView")) {
+                ccIosBatteryView = ch;
+            } else if (cls.contains("IosSimLine")) {
+                if (sim1 == null) sim1 = ch;
+                else sim2 = ch;
+            }
+        }
+        if (sim1 != null && sim2 != null) {
+            ccIosSimLine2 = (sim2.getY() >= sim1.getY()) ? sim2 : sim1;
+        } else {
+            ccIosSimLine2 = sim1;
+        }
+    }
+
+    private View pickCcSyncAnchor() {
+        if (ccIosRotIcon != null && ccIosRotIcon.isAttachedToWindow()
+                && ccIosRotIcon.getVisibility() == View.VISIBLE && ccIosRotIcon.getHeight() > 0) {
+            return ccIosRotIcon;
+        }
+        if (ccIosSimLine2 != null && ccIosSimLine2.isAttachedToWindow()
+                && ccIosSimLine2.getVisibility() == View.VISIBLE && ccIosSimLine2.getHeight() > 0) {
+            return ccIosSimLine2;
+        }
+        if (ccIosBatteryView != null && ccIosBatteryView.isAttachedToWindow()
+                && ccIosBatteryView.getVisibility() == View.VISIBLE && ccIosBatteryView.getHeight() > 0) {
+            return ccIosBatteryView;
+        }
+        return null;
+    }
+
+    private View findVisibleCcSampleIcon() {
+        if (ccStockStatusIcons instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) ccStockStatusIcons;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View ch = vg.getChildAt(i);
+                if (ch == null || ch.getVisibility() != View.VISIBLE || ch.getAlpha() <= 0.05f) continue;
+                if (ch.getWidth() <= 0 || ch.getHeight() <= 0) continue;
+                String cls = ch.getClass().getName();
+                if (cls.contains("BatteryMeterView") || cls.contains("ModernStatusBarMobileView")
+                    || cls.contains("StatusBarMobileView") || cls.contains("StackedMobile")) continue;
+                if (cls.contains("StatusBarIconView") && !isStatusIconActive(ch)) continue;
+                return ch;
+            }
+        }
+        return ccStockStatusIcons != null ? ccStockStatusIcons : controlCenterStockBar;
+    }
+
+    private void updateSmartCcBarState() {
+        if (controlCenterStockBar == null) return;
+        // Fast early-exit when Control Center header is closed/invisible (saves CPU on Home/Apps/Lockscreen!)
+        if (controlCenterStockBar.getParent() instanceof View
+                && ((View) controlCenterStockBar.getParent()).getVisibility() != View.VISIBLE) {
+            return;
+        }
+        muteSmartCcDuplicateChildren(controlCenterStockBar);
+
+        if (controlCenterStockBar.getParent() instanceof ViewGroup) {
+            int cnt = ((ViewGroup) controlCenterStockBar.getParent()).getChildCount();
+            if (cnt != lastCcHeaderChildCount) {
+                discoverCcIosAnchors(controlCenterStockBar);
+                if (!ccStockListenerPromoted && (ccIosRotIcon != null || ccIosSimLine2 != null || ccIosBatteryView != null)) {
+                    promoteCcStockPreDrawListener();
+                }
+            }
+        }
+        View anchor = pickCcSyncAnchor();
+        if (anchor != null) {
+            float aAlpha = anchor.getAlpha();
+            if (Math.abs(controlCenterStockBar.getAlpha() - aAlpha) > 0.002f) {
+                controlCenterStockBar.setAlpha(aAlpha);
+            }
+            if (controlCenterStockBar.getScaleX() != 1f) controlCenterStockBar.setScaleX(1f);
+            if (controlCenterStockBar.getScaleY() != 1f) controlCenterStockBar.setScaleY(1f);
+
+            anchor.getLocationOnScreen(tmpAnchorLoc);
+            float anchorCenterY = tmpAnchorLoc[1] + anchor.getHeight() * 0.5f;
+            if (anchor == ccIosBatteryView) {
+                anchorCenterY += anchor.getHeight() * 0.95f;
+            }
+            View sampleIcon = findVisibleCcSampleIcon();
+            if (sampleIcon != null && sampleIcon.getHeight() > 0) {
+                sampleIcon.getLocationOnScreen(tmpIconLoc);
+                float iconCenterY = tmpIconLoc[1] + sampleIcon.getHeight() * 0.5f;
+                float deltaY = anchorCenterY - iconCenterY;
+                if (Math.abs(deltaY) > 0.5f) {
+                    controlCenterStockBar.setTranslationY(controlCenterStockBar.getTranslationY() + deltaY);
+                }
+            }
+        } else {
+            if (controlCenterStockBar.getTranslationY() < 0f) {
+                controlCenterStockBar.setTranslationY(0f);
+            }
+            float pAlpha = (controlCenterStockBar.getParent() instanceof View)
+                ? ((View) controlCenterStockBar.getParent()).getAlpha()
+                : 1f;
+            if (Math.abs(controlCenterStockBar.getAlpha() - pAlpha) > 0.002f) {
+                controlCenterStockBar.setAlpha(pAlpha);
+            }
+        }
+    }
+
+    /** Re-registers our PreDraw listener after iOS Control Center plugin views appear so we always run LAST. */
+    private void promoteCcStockPreDrawListener() {
+        if (controlCenterStockBar == null || ccStockPreDrawListener == null) return;
+        ccStockListenerPromoted = true;
+        mainHandler.post(() -> {
+            if (controlCenterStockBar == null || !controlCenterStockBar.isAttachedToWindow()) return;
+            ViewTreeObserver vto = controlCenterStockBar.getViewTreeObserver();
+            if (vto.isAlive()) {
+                vto.removeOnPreDrawListener(ccStockPreDrawListener);
+                vto.addOnPreDrawListener(ccStockPreDrawListener);
+            }
+        });
+    }
+
+    private void muteSmartCcDuplicateChildren(View root) {
+        if (!(root instanceof ViewGroup)) return;
+        ViewGroup vg = (ViewGroup) root;
+        for (int i = 0; i < vg.getChildCount(); i++) {
+            View ch = vg.getChildAt(i);
+            if (ch == null) continue;
+            String cls = ch.getClass().getName();
+            if (cls.contains("BatteryMeterView") || cls.contains("ModernStatusBarMobileView")
+                || cls.contains("StatusBarMobileView") || cls.contains("StackedMobile")) {
+                if (ch.getAlpha() != 0f) ch.setAlpha(0f);
+                continue;
+            }
+            if (ch instanceof ViewGroup) {
+                muteSmartCcDuplicateChildren(ch);
+            } else if (ch.getVisibility() == View.VISIBLE && ch.getAlpha() != 0f && cls.contains("StatusBarIconView")) {
+                String slot = getSlotName(ch);
+                if (slot != null && (slot.equals("mobile") || slot.equals("stacked_mobile")
+                    || slot.equals("battery") || slot.contains("volte") || slot.contains("vowifi"))) {
+                    ch.setAlpha(0f);
+                }
+            }
+        }
+    }
+
+    private void restoreSmartCcChildren(View root) {
+        if (!(root instanceof ViewGroup)) return;
+        ViewGroup vg = (ViewGroup) root;
+        for (int i = 0; i < vg.getChildCount(); i++) {
+            View ch = vg.getChildAt(i);
+            if (ch == null) continue;
+            String cls = ch.getClass().getName();
+            if (cls.contains("BatteryMeterView") || cls.contains("ModernStatusBarMobileView")
+                || cls.contains("StatusBarMobileView") || cls.contains("StackedMobile")) {
+                if (ch.getAlpha() != 1f) ch.setAlpha(1f);
+                continue;
+            }
+            if (ch instanceof ViewGroup) {
+                restoreSmartCcChildren(ch);
+            } else if (ch.getAlpha() == 0f && cls.contains("StatusBarIconView")) {
+                ch.setAlpha(1f);
+            }
+        }
+    }
+
+    private void applyViewHiddenState(View target, boolean hide) {
+        if (target == null) return;
+        if (hide) {
+            if (target.getVisibility() != View.INVISIBLE) {
+                target.setVisibility(View.INVISIBLE);
+            }
+            if (target.getAlpha() != 0f) {
+                target.setAlpha(0f);
+            }
+            if (target instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) target;
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    View ch = vg.getChildAt(i);
+                    if (ch != null) {
+                        if (ch.getVisibility() != View.INVISIBLE) ch.setVisibility(View.INVISIBLE);
+                        if (ch.getAlpha() != 0f) ch.setAlpha(0f);
+                    }
+                }
+            }
+        } else {
+            restoreTargetView(target);
+        }
+    }
+
+    private void restoreTargetView(View target) {
+        if (target == null) return;
+        if (target.getVisibility() != View.VISIBLE) target.setVisibility(View.VISIBLE);
+        if (target.getAlpha() != 1f) target.setAlpha(1f);
+        if (target instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) target;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View ch = vg.getChildAt(i);
+                if (ch != null) {
+                    if (ch.getVisibility() != View.VISIBLE) ch.setVisibility(View.VISIBLE);
+                    if (ch.getAlpha() != 1f) ch.setAlpha(1f);
+                }
+            }
+        }
+    }
+
+    private void restoreControlCenterFakeBar() {
+        restoreTargetView(controlCenterFakeBar);
+        restoreTargetView(controlCenterStockBar);
+        if (controlCenterStockBar != null) {
+            controlCenterStockBar.setTranslationY(0f);
+            controlCenterStockBar.setScaleX(1f);
+            controlCenterStockBar.setScaleY(1f);
+            restoreSmartCcChildren(controlCenterStockBar);
+        }
+    }
+
+    private void syncStockBatterySource() {
+        if (stockBatteryMirrorView == null) return;
+        View desired = stockBattery;
+        if (shouldMirrorKeyguard() && isKeyguardBarVisible() && keyguardStockBattery != null
+                && keyguardStockBattery.getWidth() > 0 && keyguardStockBattery.getHeight() > 0) {
+            desired = keyguardStockBattery;
+        }
+        if (desired != null) {
+            stockBatteryMirrorView.setSource(desired);
+        }
+    }
+
+    private void syncKeyguardVisibility() {
+        if (!cfg.enabled) return;
+        boolean locked = isOnLockscreen();
+        boolean wantMirror = shouldMirrorKeyguard();
+        boolean mirrorActive = wantMirror && keyguardStatusBar != null
+            && keyguardMirrorView != null && keyguardMirrorView.isAttachedToWindow();
+
+        if (keyguardStatusBar != null) {
+            if (wantMirror) {
+                if (origKeyguardPad == null) {
+                    origKeyguardPad = new int[]{
+                        keyguardStatusBar.getPaddingLeft(), keyguardStatusBar.getPaddingTop(),
+                        keyguardStatusBar.getPaddingRight(), keyguardStatusBar.getPaddingBottom()
+                    };
+                }
+                if (keyguardStatusBar.getPaddingLeft() != 0 || keyguardStatusBar.getPaddingRight() != 0) {
+                    keyguardStatusBar.setPadding(0, keyguardStatusBar.getPaddingTop(), 0, keyguardStatusBar.getPaddingBottom());
+                }
+                keyguardStatusBar.setClipChildren(false);
+                keyguardStatusBar.setClipToPadding(false);
+                enforceStockContentsHidden();
+                if (keyguardMirrorView != null) {
+                    if (keyguardMirrorView.getVisibility() != View.VISIBLE) {
+                        keyguardMirrorView.setVisibility(View.VISIBLE);
+                    }
+                    keyguardMirrorView.bringToFront();
+                }
+            } else {
+                restoreKeyguardStockContent();
+            }
+        }
+
+        enforceControlCenterFakeHidden();
+
+        if (hyperRoot != null) {
+            // Keep INVISIBLE (not GONE) when locked & mirroring so hyperRoot stays laid out at 1220x124
+            // for KeyguardMirrorView to draw without double-drawing on Window{StatusBar}!
+            int targetVis = locked ? (mirrorActive ? View.INVISIBLE : View.GONE) : View.VISIBLE;
+            if (hyperRoot.getVisibility() != targetVis) {
+                hyperRoot.setVisibility(targetVis);
+            }
+        }
+        if (weatherAnimView != null) {
+            int targetVis;
+            if (!cfg.weatherAnimEnabled) {
+                targetVis = View.GONE;
+            } else if (locked) {
+                targetVis = mirrorActive ? View.INVISIBLE : View.GONE;
+            } else {
+                targetVis = View.VISIBLE;
+            }
+            if (weatherAnimView.getVisibility() != targetVis) {
+                weatherAnimView.setVisibility(targetVis);
+            }
+        }
+        if (batteryBarView != null) {
+            boolean showBar = cfg.batteryBarEnabled && (!locked || cfg.batteryBarLockscreen);
+            int targetVis;
+            if (!showBar) {
+                targetVis = View.GONE;
+            } else if (locked && mirrorActive) {
+                targetVis = View.INVISIBLE; // Drawn on top of Lockscreen via KeyguardMirrorView
+            } else {
+                targetVis = View.VISIBLE;
+            }
+            if (batteryBarView.getVisibility() != targetVis) {
+                batteryBarView.setVisibility(targetVis);
+            }
+        }
+    }
+
+    private void restoreKeyguardStockContent() {
+        if (keyguardMirrorView != null && keyguardMirrorView.getVisibility() != View.GONE) {
+            keyguardMirrorView.setVisibility(View.GONE);
+        }
+        if (keyguardStatusBar != null) {
+            if (origKeyguardPad != null) {
+                keyguardStatusBar.setPadding(origKeyguardPad[0], origKeyguardPad[1], origKeyguardPad[2], origKeyguardPad[3]);
+            }
+            if (origKeyguardHeight > 0 && keyguardStatusBar.getLayoutParams() != null
+                    && keyguardStatusBar.getLayoutParams().height != origKeyguardHeight) {
+                keyguardStatusBar.getLayoutParams().height = origKeyguardHeight;
+                keyguardStatusBar.requestLayout();
+            }
+            for (int i = 0; i < keyguardStatusBar.getChildCount(); i++) {
+                View ch = keyguardStatusBar.getChildAt(i);
+                if (ch == null || ch == keyguardMirrorView) continue;
+                ch.setVisibility(View.VISIBLE);
+                ch.setAlpha(1f);
+            }
+        }
+    }
+
+    private void ensureAttached() {
+        boolean needApply = false;
+        if (statusBarRoot == null || !statusBarRoot.isAttachedToWindow()) {
+            ViewGroup found = findMiuiStatusBarView();
+            if (found != null) {
+                Log.i(TAG, "Attached to " + found.getClass().getName());
+                statusBarRoot = found;
+                statusBarPreDrawHooked = false;
+                if (originalStatusBarHeight <= 0 && found.getLayoutParams() != null) {
+                    originalStatusBarHeight = found.getLayoutParams().height;
+                }
+                discoverStockViews(found);
+                installStatusBarPreDrawGuard();
+                needApply = true;
+            }
+        }
+        if (keyguardStatusBar == null || !keyguardStatusBar.isAttachedToWindow()) {
+            ViewGroup kgFound = findKeyguardStatusBarView();
+            if (kgFound != null) {
+                keyguardStatusBar = kgFound;
+                keyguardPreDrawHooked = false;
+                if (origKeyguardHeight <= 0 && kgFound.getLayoutParams() != null) {
+                    origKeyguardHeight = kgFound.getLayoutParams().height;
+                }
+                discoverKeyguardViews(kgFound);
+                installKeyguardPreDrawGuard();
+                Log.i(TAG, "Attached keyguard bar: " + kgFound.getClass().getName()
+                    + " content=" + (keyguardStatusBarContent != null)
+                    + " tint=" + (keyguardTintSource != null)
+                    + " bat=" + (keyguardStockBattery != null));
+                needApply = true;
+            }
+        }
+        if (controlCenterFakeBar == null || !controlCenterFakeBar.isAttachedToWindow()) {
+            View ccFake = findViewByClassOrId("ControlCenterFakeStatusIcons", "normal_fake_control_center_status_bar");
+            if (ccFake != null) {
+                controlCenterFakeBar = ccFake;
+                ccFakePreDrawHooked = false;
+                installControlCenterGuard(ccFake, true);
+                Log.i(TAG, "Attached ControlCenter fake bar: " + ccFake.getClass().getName());
+                needApply = true;
+            }
+        }
+        if (controlCenterStockBar == null || !controlCenterStockBar.isAttachedToWindow()) {
+            View ccStock = findViewByClassOrId("ControlCenterStatusBarIcon", "normal_control_center_status_bar");
+            if (ccStock != null) {
+                controlCenterStockBar = ccStock;
+                ccStockStatusIcons = findByIdName(ccStock, "statusIcons");
+                discoverCcIosAnchors(ccStock);
+                ccStockPreDrawHooked = false;
+                ccStockListenerPromoted = false;
+                installControlCenterGuard(ccStock, false);
+                Log.i(TAG, "Attached ControlCenter stock bar: " + ccStock.getClass().getName()
+                    + " icons=" + (ccStockStatusIcons != null)
+                    + " rot=" + (ccIosRotIcon != null)
+                    + " sim2=" + (ccIosSimLine2 != null)
+                    + " bat=" + (ccIosBatteryView != null));
+                needApply = true;
+            }
+        } else if (ccIosRotIcon == null && ccIosSimLine2 == null && ccIosBatteryView == null) {
+            discoverCcIosAnchors(controlCenterStockBar);
+        }
+        if (needApply && statusBarRoot != null) {
+            applyAll();
+        }
+    }
+
+    private void installControlCenterGuard(final View target, final boolean isFake) {
+        if (target == null) return;
+        if (isFake) {
+            if (ccFakePreDrawHooked) return;
+            ccFakePreDrawHooked = true;
+        } else {
+            if (ccStockPreDrawHooked) return;
+            ccStockPreDrawHooked = true;
+        }
+        ViewTreeObserver.OnPreDrawListener listener = new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                if (!cfg.enabled) return true;
+                String mode = cfg.controlCenterBarMode != null ? cfg.controlCenterBarMode : "smart";
+                if (isFake) {
+                    if (!"off".equals(mode)) {
+                        applyViewHiddenState(target, true);
+                    }
+                } else {
+                    if ("hide_all".equals(mode)) {
+                        applyViewHiddenState(target, true);
+                    } else if ("smart".equals(mode)) {
+                        updateSmartCcBarState();
+                    }
+                }
+                return true;
+            }
+        };
+        if (!isFake) {
+            ccStockPreDrawListener = listener;
+        }
+        target.getViewTreeObserver().addOnPreDrawListener(listener);
+    }
+
+    @SuppressWarnings("unchecked")
+    private View findViewByClassOrId(String classPart, String idName) {
+        try {
+            Class<?> wmgCls = Class.forName("android.view.WindowManagerGlobal");
+            Method getInst = wmgCls.getDeclaredMethod("getInstance");
+            Object wmg = getInst.invoke(null);
+            Field viewsField = wmgCls.getDeclaredField("mViews");
+            viewsField.setAccessible(true);
+            List<View> views = (List<View>) viewsField.get(wmg);
+            if (views == null) return null;
+            int targetId = app.getResources().getIdentifier(idName, "id", "com.android.systemui");
+            for (View root : new ArrayList<>(views)) {
+                View match = findViewRecursive(root, classPart, targetId);
+                if (match != null) return match;
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "findViewByClassOrId(" + idName + ") failed: " + t.getMessage());
+        }
+        return null;
+    }
+
+    private View findViewRecursive(View v, String classPart, int targetId) {
+        if (v == null) return null;
+        String clsName = v.getClass().getName();
+        if (clsName.contains(classPart) || (targetId != 0 && v.getId() == targetId)) {
+            return v;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View r = findViewRecursive(vg.getChildAt(i), classPart, targetId);
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    private void installStatusBarPreDrawGuard() {
+        if (statusBarRoot == null || statusBarPreDrawHooked) return;
+        statusBarPreDrawHooked = true;
+        statusBarRoot.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                if (cfg.enabled) {
+                    // Instant wake (0ms lag) when returning from a fullscreen game or swiping top bar in-game
+                    if (immersivePaused && screenOn && statusBarRoot.isShown()) {
+                        exitImmersivePause();
+                    }
+                    if (statusBarContents != null) {
+                        if (statusBarContents.getVisibility() != View.INVISIBLE) {
+                            statusBarContents.setVisibility(View.INVISIBLE);
+                        }
+                        if (statusBarContents.getAlpha() != 0f) {
+                            statusBarContents.setAlpha(0f);
+                        }
+                    }
+                    // When user chooses stock lockscreen bar (showOnLockscreen=false), prevent hyperRoot from ever overlapping it
+                    if (!cfg.showOnLockscreen && hyperRoot != null) {
+                        int want = isOnLockscreen() ? View.GONE : View.VISIBLE;
+                        if (hyperRoot.getVisibility() != want) {
+                            hyperRoot.setVisibility(want);
+                        }
+                    }
+                }
+                return true;
+            }
+        });
+    }
+
+    private void installKeyguardPreDrawGuard() {
+        if (keyguardStatusBar == null || keyguardPreDrawHooked) return;
+        keyguardPreDrawHooked = true;
+        keyguardStatusBar.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                if (shouldMirrorKeyguard() && keyguardStatusBar != null) {
+                    for (int i = 0; i < keyguardStatusBar.getChildCount(); i++) {
+                        View ch = keyguardStatusBar.getChildAt(i);
+                        if (ch == null || ch == keyguardMirrorView) continue;
+                        if (ch.getVisibility() != View.INVISIBLE) {
+                            ch.setVisibility(View.INVISIBLE);
+                        }
+                        if (ch.getAlpha() != 0f) {
+                            ch.setAlpha(0f);
+                        }
+                    }
+                    if (keyguardStatusBar.getPaddingLeft() != 0 || keyguardStatusBar.getPaddingRight() != 0) {
+                        keyguardStatusBar.setPadding(0, keyguardStatusBar.getPaddingTop(), 0, keyguardStatusBar.getPaddingBottom());
+                    }
+                    if (isKeyguardBarVisible()) {
+                        syncAdaptiveTint();
+                        syncStockBatterySource();
+                    }
+                }
+                return true;
+            }
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private ViewGroup findKeyguardStatusBarView() {
+        try {
+            Class<?> wmgCls = Class.forName("android.view.WindowManagerGlobal");
+            Method getInst = wmgCls.getDeclaredMethod("getInstance");
+            Object wmg = getInst.invoke(null);
+            Field viewsField = wmgCls.getDeclaredField("mViews");
+            viewsField.setAccessible(true);
+            List<View> views = (List<View>) viewsField.get(wmg);
+            if (views == null) return null;
+            int kgId = app.getResources().getIdentifier("keyguard_status_bar", "id", "com.android.systemui");
+            for (View root : new ArrayList<>(views)) {
+                View match = findKeyguardBarRecursive(root, kgId);
+                if (match instanceof ViewGroup) return (ViewGroup) match;
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "findKeyguardStatusBarView failed: " + t.getMessage());
+        }
+        return null;
+    }
+
+    private View findKeyguardBarRecursive(View v, int kgId) {
+        if (v == null) return null;
+        String clsName = v.getClass().getName();
+        if (clsName.contains("KeyguardStatusBarView")
+            || (kgId != 0 && v.getId() == kgId && v instanceof ViewGroup)) {
+            return v;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View r = findKeyguardBarRecursive(vg.getChildAt(i), kgId);
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    private void discoverKeyguardViews(ViewGroup kgRoot) {
+        keyguardStatusBarContent = findByIdName(kgRoot, "keyguard_status_bar_content");
+        if (keyguardStatusBarContent == null && kgRoot.getChildCount() > 0) {
+            View c0 = kgRoot.getChildAt(0);
+            if (c0 != keyguardMirrorView) keyguardStatusBarContent = c0;
+        }
+        keyguardStockBattery = findByIdName(kgRoot, "battery");
+        if (keyguardStockBattery == null) keyguardStockBattery = findByIdName(kgRoot, "battery_meter_view");
+
+        View carrier = findByIdName(kgRoot, "keyguard_carrier_text");
+        if (carrier == null) carrier = findByIdName(kgRoot, "carrier_text");
+        if (carrier instanceof TextView) {
+            keyguardTintSource = (TextView) carrier;
+        } else {
+            keyguardTintSource = findFirstTextView(kgRoot);
+        }
+    }
+
+    private TextView findFirstTextView(View v) {
+        if (v == null || v == keyguardMirrorView) return null;
+        if (v instanceof TextView) return (TextView) v;
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                TextView tv = findFirstTextView(vg.getChildAt(i));
+                if (tv != null) return tv;
+            }
+        }
+        return null;
+    }
+
+    private void attachKeyguardMirror() {
+        if (keyguardStatusBar == null) return;
+        if (keyguardMirrorView == null) {
+            keyguardMirrorView = new KeyguardMirrorView(app);
+            keyguardMirrorView.setTag(KEYGUARD_MIRROR_TAG);
+        }
+        if (keyguardMirrorView.getParent() != keyguardStatusBar) {
+            detachFromParent(keyguardMirrorView);
+            ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            );
+            keyguardStatusBar.addView(keyguardMirrorView, lp);
+        }
+        // Mirror height override onto keyguard bar only when mirroring is active
+        ViewGroup.LayoutParams kgLp = keyguardStatusBar.getLayoutParams();
+        if (kgLp != null && shouldMirrorKeyguard()) {
+            int targetH = cfg.statusBarHeightPx > 0 ? cfg.statusBarHeightPx : origKeyguardHeight;
+            if (targetH > 0 && kgLp.height != targetH) {
+                kgLp.height = targetH;
+                keyguardStatusBar.setLayoutParams(kgLp);
+            }
+        }
+    }
+
+    private class KeyguardMirrorView extends View {
+        KeyguardMirrorView(Context ctx) {
+            super(ctx);
+            setClickable(false);
+            setFocusable(false);
+            setWillNotDraw(false);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (!shouldMirrorKeyguard()) return;
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            // Layer 1: Weather animation background (if enabled)
+            if (weatherAnimView != null && cfg.weatherAnimEnabled) {
+                if (weatherAnimView.getWidth() != w || weatherAnimView.getHeight() != h) {
+                    weatherAnimView.measure(
+                        MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
+                    );
+                    weatherAnimView.layout(0, 0, w, h);
+                }
+                if (weatherAnimView.getWidth() > 0 && weatherAnimView.getHeight() > 0) {
+                    canvas.save();
+                    weatherAnimView.draw(canvas);
+                    canvas.restore();
+                }
+            }
+
+            // Layer 2: Exact 2-row HyperStatusBar layout
+            if (hyperRoot != null) {
+                if (hyperRoot.getWidth() != w || hyperRoot.getHeight() != h || hyperRoot.isLayoutRequested()) {
+                    hyperRoot.measure(
+                        MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
+                    );
+                    hyperRoot.layout(0, 0, w, h);
+                }
+                if (hyperRoot.getWidth() > 0 && hyperRoot.getHeight() > 0) {
+                    canvas.save();
+                    hyperRoot.draw(canvas);
+                    canvas.restore();
+                }
+            }
+
+            // Layer 3: Battery energy bar (respects batteryBarLockscreen setting)
+            if (batteryBarView != null && cfg.batteryBarEnabled && cfg.batteryBarLockscreen) {
+                if (batteryBarView.getWidth() != w || batteryBarView.getHeight() <= 0) {
+                    batteryBarView.measure(
+                        MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(h, MeasureSpec.AT_MOST)
+                    );
+                    batteryBarView.layout(0, 0, w, batteryBarView.getMeasuredHeight());
+                }
+                if (batteryBarView.getWidth() > 0 && batteryBarView.getHeight() > 0) {
+                    canvas.save();
+                    if ("bottom".equals(cfg.batteryBarStyle)) {
+                        canvas.translate(0f, h - batteryBarView.getHeight());
+                    }
+                    batteryBarView.draw(canvas);
+                    canvas.restore();
+                }
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private ViewGroup findMiuiStatusBarView() {
+        try {
+            Class<?> wmgCls = Class.forName("android.view.WindowManagerGlobal");
+            Method getInst = wmgCls.getDeclaredMethod("getInstance");
+            Object wmg = getInst.invoke(null);
+            Field viewsField = wmgCls.getDeclaredField("mViews");
+            viewsField.setAccessible(true);
+            List<View> views = (List<View>) viewsField.get(wmg);
+            if (views == null) return null;
+            int sbId = app.getResources().getIdentifier("status_bar", "id", "com.android.systemui");
+            for (View root : new ArrayList<>(views)) {
+                View match = findStatusBarRecursive(root, sbId);
+                if (match instanceof ViewGroup) return (ViewGroup) match;
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "findMiuiStatusBarView failed: " + t.getMessage());
+        }
+        return null;
+    }
+
+    private View findStatusBarRecursive(View v, int sbId) {
+        if (v == null) return null;
+        if (v.getClass().getName().contains("MiuiPhoneStatusBarView")
+            || (sbId != 0 && v.getId() == sbId && v instanceof ViewGroup)) {
+            return v;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View r = findStatusBarRecursive(vg.getChildAt(i), sbId);
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    private void discoverStockViews(ViewGroup root) {
+        View iconsV = findByIdName(root, "status_bar_icons");
+        statusBarIconsFrame = (iconsV instanceof FrameLayout) ? (FrameLayout) iconsV : null;
+        statusBarContents = findByIdName(root, "status_bar_contents");
+        stockClock = findByIdName(root, "clock");
+
+        // On HyperOS portrait notch phones, active notification icons live in notification_icon_area
+        stockNotifArea = findByIdName(root, "notification_icon_area");
+        if (stockNotifArea == null) {
+            stockNotifArea = findByIdName(root, "fullscreen_notification_icon_area");
+        }
+
+        View si = findByIdName(root, "statusIcons");
+        stockStatusIcons = (si instanceof ViewGroup) ? (ViewGroup) si : null;
+        stockBattery = findByIdName(root, "battery");
+        if (stockBattery == null) stockBattery = findByIdName(root, "battery_meter_view");
+        if (stockBatteryMirrorView != null && stockBattery != null) {
+            stockBatteryMirrorView.setSource(stockBattery);
+        }
+        stockPrivacyArea = findByIdName(root, "privacy_area");
+
+        rememberOriginal(stockNotifArea);
+    }
+
+    private void rememberOriginal(View v) {
+        if (v != null && !origParents.containsKey(v) && v.getParent() instanceof ViewGroup) {
+            ViewGroup p = (ViewGroup) v.getParent();
+            origParents.put(v, p);
+            origIndices.put(v, p.indexOfChild(v));
+            origLps.put(v, v.getLayoutParams());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T extends View> T findByIdName(View root, String name) {
+        int id = app.getResources().getIdentifier(name, "id", "com.android.systemui");
+        if (id == 0) return null;
+        return (T) root.findViewById(id);
+    }
+
+    public void applyAll() {
+        if (statusBarRoot == null) return;
+        ViewGroup host = statusBarIconsFrame != null ? statusBarIconsFrame : statusBarRoot;
+
+        // Privacy dots visibility
+        if (stockPrivacyArea != null) {
+            stockPrivacyArea.setVisibility(cfg.hidePrivacyDots ? View.GONE : View.VISIBLE);
+        }
+
+        // Disabled -> cleanly restore stock
+        if (!cfg.enabled) {
+            restoreStockLayout();
+            return;
+        }
+
+        // Remove hidden HyperOS rounded-corner / cutout horizontal paddings so 0 truly means flush 0px!
+        enforceZeroHostEdgePadding();
+
+        // Height override (only when heightPx > 0; 0 keeps stock native height 124px!)
+        ViewGroup.LayoutParams rootLp = statusBarRoot.getLayoutParams();
+        if (rootLp != null) {
+            int targetH = cfg.statusBarHeightPx > 0 ? cfg.statusBarHeightPx : originalStatusBarHeight;
+            if (targetH > 0 && rootLp.height != targetH) {
+                rootLp.height = targetH;
+                statusBarRoot.setLayoutParams(rootLp);
+            }
+        }
+
+        // Hide stock status_bar_contents INVISIBLE + alpha=0 (keeps HyperOS controllers happy with zero ghost flash!)
+        enforceStockContentsHidden();
+
+        // Apply all custom widget configs
+        widgets.applyConfig(cfg);
+        dualSignalView.applyConfig(cfg);
+        customWifiView.applyConfig(cfg);
+        customWifiView.pollWifiAsync();
+        customBatteryView.applyConfig(cfg);
+        customBatteryView.updateBattery(batteryLevel, batteryCharging);
+        if (stockBatteryMirrorView != null) {
+            syncStockBatterySource();
+            stockBatteryMirrorView.applyConfig(cfg);
+        }
+
+        // Layer 1: Animated weather background overlay
+        attachWeatherAnim(host);
+
+        // Layer 2: Structured 2-row 4-quadrant layout filling full width of status_bar_icons
+        buildOrUpdateOverlay(host);
+
+        // Layer 3: Battery energy bar on top or bottom edge
+        attachBatteryBar(host);
+
+        // Layer 4: Mirror onto MiuiKeyguardStatusBarView (Lockscreen + Notification Shade transition)
+        attachKeyguardMirror();
+
+        // Force status icons & notif area re-sync on explicit config reload
+        lastStatusIconsSignature = "";
+        lastNotifStyleSig = "";
+        syncFilteredStatusIcons();
+        styleNotifArea();
+        syncAdaptiveTint();
+        syncKeyguardVisibility();
+        invalidateKeyguardMirror();
+    }
+
+    private void attachWeatherAnim(ViewGroup host) {
+        View existing = host.findViewWithTag(WEATHER_ANIM_TAG);
+        if (existing == null) {
+            weatherAnimView.setTag(WEATHER_ANIM_TAG);
+            host.addView(weatherAnimView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+        }
+        weatherAnimView.applyConfig(cfg);
+    }
+
+    private void attachBatteryBar(ViewGroup host) {
+        View existing = host.findViewWithTag(BATBAR_TAG);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.gravity = "bottom".equals(cfg.batteryBarStyle) ? Gravity.BOTTOM : Gravity.TOP;
+        if (existing == null) {
+            batteryBarView.setTag(BATBAR_TAG);
+            host.addView(batteryBarView, lp);
+        } else {
+            batteryBarView.setLayoutParams(lp);
+        }
+        batteryBarView.applyConfig(cfg);
+        batteryBarView.updateBattery(batteryLevel, batteryCharging);
+        batteryBarView.bringToFront();
+    }
+
+    private void buildOrUpdateOverlay(ViewGroup host) {
+        if (hyperRoot == null) {
+            hyperRoot = new LinearLayout(app);
+            hyperRoot.setTag(OVERLAY_TAG);
+            hyperRoot.setClipChildren(true);
+            hyperRoot.setClipToPadding(true);
+        }
+        if (hyperRoot.getParent() != host) {
+            detachFromParent(hyperRoot);
+            host.addView(hyperRoot, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+        }
+
+        // Base outer vertical padding; per-row left/right margins are applied independently to Row 1 & Row 2!
+        int padTop = dpInt(cfg.marginTop * 0.5f) + (cfg.batteryBarEnabled && !"bottom".equals(cfg.batteryBarStyle) ? dpInt(cfg.batteryBarThickness + 0.5f) : 0);
+        int padBot = (cfg.batteryBarEnabled && "bottom".equals(cfg.batteryBarStyle)) ? dpInt(cfg.batteryBarThickness + 0.5f) : dpInt(1f);
+        int baseH = dpInt(cfg.marginHoriz * 0.5f);
+        hyperRoot.setPaddingRelative(baseH, padTop, baseH, padBot);
+        hyperRoot.removeAllViews();
+
+        topLeftBox = makeRowBox(Gravity.START | Gravity.CENTER_VERTICAL);
+        bottomLeftBox = makeRowBox(Gravity.START | Gravity.CENTER_VERTICAL);
+        topRightBox = makeRowBox(Gravity.END | Gravity.CENTER_VERTICAL);
+        bottomRightBox = makeRowBox(Gravity.END | Gravity.CENTER_VERTICAL);
+        centerBox = makeRowBox(Gravity.CENTER);
+
+        int camW = computeCameraWidthPx();
+        float leftW = cfg.leftRatio;
+        float rightW = 100f - cfg.leftRatio;
+
+        int r1L = dpInt(cfg.row1MarginLeft * 0.5f);
+        int r1R = dpInt(cfg.row1MarginRight * 0.5f);
+        int r2L = dpInt(cfg.row2MarginLeft * 0.5f);
+        int r2R = dpInt(cfg.row2MarginRight * 0.5f);
+        int rGap = dpInt(cfg.rowGap * 0.5f);
+
+        if (cfg.dualRowEnabled && !cfg.clockSpan2Rows) {
+            // 2 independent full-width horizontal rows with separate Left/Right margins for Row 1 & Row 2!
+            hyperRoot.setOrientation(LinearLayout.VERTICAL);
+
+            LinearLayout row1 = buildHorizontalRow(topLeftBox, topRightBox,
+                ("top".equals(cfg.cameraPosition) || "both".equals(cfg.cameraPosition)) ? camW : 0,
+                leftW, rightW, true);
+            row1.setPaddingRelative(r1L, 0, r1R, 0);
+
+            LinearLayout row2 = buildHorizontalRow(bottomLeftBox, bottomRightBox,
+                ("bottom".equals(cfg.cameraPosition) || "both".equals(cfg.cameraPosition)) ? camW : 0,
+                leftW, rightW, false);
+            row2.setPaddingRelative(r2L, 0, r2R, 0);
+
+            LinearLayout.LayoutParams r1Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            r2Lp.topMargin = rGap;
+            hyperRoot.addView(row1, r1Lp);
+            hyperRoot.addView(row2, r2Lp);
+        } else if (cfg.dualRowEnabled) {
+            // clockSpan2Rows == true
+            hyperRoot.setOrientation(LinearLayout.HORIZONTAL);
+            hyperRoot.setGravity(Gravity.CENTER_VERTICAL);
+            hyperRoot.setPaddingRelative(baseH + r1L, padTop, baseH + r1R, padBot);
+
+            LinearLayout leftSide = new LinearLayout(app);
+            leftSide.setOrientation(LinearLayout.HORIZONTAL);
+            leftSide.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            leftSide.setClipChildren(true);
+            if (cfg.clockShow) {
+                detachFromParent(widgets.clockView);
+                leftSide.addView(widgets.clockView, wrapLp());
+            }
+            LinearLayout leftRows = new LinearLayout(app);
+            leftRows.setOrientation(LinearLayout.VERTICAL);
+            leftRows.setClipChildren(true);
+            leftRows.addView(topLeftBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            leftRows.addView(bottomLeftBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            leftSide.addView(leftRows, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+            LinearLayout rightSide = new LinearLayout(app);
+            rightSide.setOrientation(LinearLayout.VERTICAL);
+            rightSide.setClipChildren(true);
+            rightSide.addView(topRightBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            rightSide.addView(bottomRightBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            assembleRowWithCamera(hyperRoot, leftSide, rightSide, camW, leftW, rightW, true);
+        } else {
+            // Single-row mode uses Row 1 margins
+            hyperRoot.setOrientation(LinearLayout.HORIZONTAL);
+            hyperRoot.setGravity(Gravity.CENTER_VERTICAL);
+            hyperRoot.setPaddingRelative(baseH + r1L, padTop, baseH + r1R, padBot);
+            assembleRowWithCamera(hyperRoot, topLeftBox, topRightBox, camW, leftW, rightW, true);
+        }
+
+        // Populate all slots into their configured quadrants
+        populateBox(topLeftBox, cfg.topLeft);
+        if (cfg.dualRowEnabled) populateBox(bottomLeftBox, cfg.bottomLeft);
+        populateBox(topRightBox, cfg.topRight);
+        if (cfg.dualRowEnabled) populateBox(bottomRightBox, cfg.bottomRight);
+        populateBox(centerBox, cfg.center);
+
+        applyIconBackground(topLeftBox);
+        applyIconBackground(bottomLeftBox);
+        applyIconBackground(topRightBox);
+        applyIconBackground(bottomRightBox);
+        applyIconBackground(centerBox);
+    }
+
+    private LinearLayout buildHorizontalRow(View leftBox, View rightBox, int camW, float leftW, float rightW, boolean includeCenter) {
+        LinearLayout row = new LinearLayout(app);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setClipChildren(true);
+        row.setClipToPadding(true);
+        assembleRowWithCamera(row, leftBox, rightBox, camW, leftW, rightW, includeCenter);
+        return row;
+    }
+
+    private void assembleRowWithCamera(LinearLayout row, View leftView, View rightView, int camW, float leftW, float rightW, boolean includeCenter) {
+        if ("left".equals(cfg.cameraLocation) && camW > 0) {
+            row.addView(new Space(app), new LinearLayout.LayoutParams(camW, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+
+        row.addView(leftView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, leftW));
+
+        if ("center".equals(cfg.cameraLocation) && camW > 0) {
+            if (includeCenter && !cfg.center.isEmpty() && cfg.showCenterWhenIsland) {
+                detachFromParent(centerBox);
+                row.addView(centerBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            } else {
+                row.addView(new Space(app), new LinearLayout.LayoutParams(camW, ViewGroup.LayoutParams.MATCH_PARENT));
+            }
+        } else if (includeCenter && !cfg.center.isEmpty()) {
+            detachFromParent(centerBox);
+            row.addView(centerBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+
+        row.addView(rightView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, rightW));
+
+        if ("right".equals(cfg.cameraLocation) && camW > 0) {
+            row.addView(new Space(app), new LinearLayout.LayoutParams(camW, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+    }
+
+    private int computeCameraWidthPx() {
+        if ("none".equals(cfg.cameraLocation) || cfg.cameraWidth <= 0) return 0;
+        // cameraWidth=80 -> ~34dp (~102px on 480dpi, comfortably framing the 66px physical hole!)
+        return dpInt(cfg.cameraWidth * 0.42f);
+    }
+
+    private void populateBox(LinearLayout box, List<String> slots) {
+        if (box == null || slots == null) return;
+        int baseGap = dpInt(cfg.slotGap);
+        boolean firstAdded = true;
+        for (String slot : slots) {
+            if (cfg.dualRowEnabled && cfg.clockSpan2Rows && "clock".equals(slot)) continue;
+            View v = resolveSlotView(slot);
+            if (v != null) {
+                detachFromParent(v);
+                v.setVisibility(View.VISIBLE);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+                lp.gravity = Gravity.CENTER_VERTICAL;
+                int extraStart = getExtraSlotStartDp(slot);
+                if (!firstAdded) {
+                    lp.setMarginStart(baseGap + dpInt(extraStart));
+                } else if (extraStart > 0) {
+                    lp.setMarginStart(dpInt(extraStart));
+                }
+                firstAdded = false;
+                box.addView(v, lp);
+            }
+        }
+    }
+
+    private int getExtraSlotStartDp(String slot) {
+        switch (slot) {
+            case "mobile": return cfg.signalSpacing;
+            case "wifi": return cfg.wifiSpacing;
+            case "battery": return cfg.batteryIconSpacing;
+            case "temp_info":
+            case "device_info": return cfg.tempInfoSpacing;
+            case "power_info": return cfg.powerInfoSpacing;
+            case "netspeed": return cfg.netspeedSpacing;
+            case "clock": return cfg.clockSpacing;
+            case "date": return cfg.dateSpacing;
+            case "weather": return cfg.weatherSpacing;
+            case "notifications": return cfg.notifSpacing;
+            default: return 0;
+        }
+    }
+
+    private View resolveSlotView(String slot) {
+        switch (slot) {
+            case "clock":
+                return cfg.clockShow ? widgets.clockView : null;
+            case "date":
+                return cfg.dateShow ? widgets.dateView : null;
+            case "weather":
+                return cfg.weatherShow ? widgets.weatherView : null;
+            case "netspeed":
+                return ("none".equals(cfg.netspeedStyle) || "default".equals(cfg.netspeedStyle)) ? null : widgets.netSpeedView;
+            case "temp_info":
+            case "device_info":
+                return cfg.tempInfoShow ? widgets.tempInfoView : null;
+            case "power_info":
+                return cfg.powerInfoShow ? widgets.powerInfoView : null;
+            case "mobile":
+                return dualSignalView;
+            case "wifi":
+                return customWifiView;
+            case "battery":
+                if (!cfg.batteryShowIcon) return null;
+                if ("default".equals(cfg.batteryIconStyle) && stockBatteryMirrorView != null && stockBattery != null) {
+                    return stockBatteryMirrorView;
+                }
+                return customBatteryView;
+            case "notifications":
+                return stockNotifArea;
+            case "status_icons":
+                return filteredStatusIconsBox;
+            default:
+                return null;
+        }
+    }
+
+    private Field findFieldRecursive(Class<?> cls, String name) {
+        while (cls != null && cls != Object.class) {
+            try {
+                return cls.getDeclaredField(name);
+            } catch (NoSuchFieldException ignored) {
+                cls = cls.getSuperclass();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Mirrors ONLY active non-mobile/non-wifi/non-netspeed/non-volte StatusBarIconView drawables.
+     * Caches signature so ZERO layout passes happen when icons haven't changed (prevents any flicker/jump!).
+     * Uses adjustViewBounds + fixed height so wide icons (hotspot) & square icons (mute/BT) have uniform height!
+     */
+    private void syncFilteredStatusIcons() {
+        if (filteredStatusIconsBox == null || stockStatusIcons == null) return;
+
+        float sc = (cfg.statusIconsSize / 100f) * (cfg.statusIconsScale / 100f);
+        // Stock MIUI vector drawables have ~22% internal transparent margin -> 18.0dp box gives 13.0dp glyph!
+        int iconH = dpInt(18.0f * sc);
+        int maxW = dpInt(22.5f * sc);
+        int gap = dpInt(cfg.statusIconsSpacing);
+        int tint = cfg.statusIconsColor != 0 ? cfg.statusIconsColor : lastDetectedTint;
+        filteredStatusIconsBox.setTranslationY(dp(cfg.statusIconsOffsetY * 0.5f));
+
+        List<ImageView> activeSources = new ArrayList<>();
+        StringBuilder sig = new StringBuilder();
+        sig.append(iconH).append('|').append(gap).append('|').append(tint).append('|');
+
+        for (int i = 0; i < stockStatusIcons.getChildCount(); i++) {
+            View child = stockStatusIcons.getChildAt(i);
+            if (!(child instanceof ImageView)) continue;
+
+            String slot = getSlotName(child);
+            if (slot == null || slot.isEmpty()) continue;
+
+            if (slot.equals("mobile") || slot.equals("stacked_mobile") || slot.equals("wifi")
+                || slot.equals("network_speed") || slot.equals("battery")) continue;
+
+            if (cfg.hideVolte && (slot.contains("volte") || slot.contains("hd") || slot.contains("ims"))) continue;
+            if (cfg.hideVowifi && slot.contains("vowifi")) continue;
+            if (cfg.hideAlarm && slot.contains("alarm")) continue;
+            if (cfg.hideBluetooth && slot.contains("bluetooth")) continue;
+            if (cfg.hideNfc && slot.contains("nfc")) continue;
+            if (cfg.hideVpn && slot.contains("vpn")) continue;
+            if (cfg.hideHeadset && (slot.contains("headset") || slot.contains("earphone"))) continue;
+            if (cfg.hideMute && (slot.equals("mute") || slot.equals("volume") || slot.equals("zen"))) continue;
+
+            if (!isStatusIconActive(child)) continue;
+
+            Drawable d = ((ImageView) child).getDrawable();
+            if (d == null) continue;
+
+            activeSources.add((ImageView) child);
+            sig.append(slot).append(':').append(System.identityHashCode(d.getConstantState())).append(',');
+            if (activeSources.size() >= 6) break;
+        }
+
+        String newSig = sig.toString();
+        if (newSig.equals(lastStatusIconsSignature)) {
+            return; // Unchanged -> DO NOTHING! Zero layout thrashing!
+        }
+        lastStatusIconsSignature = newSig;
+
+        filteredStatusIconsBox.removeAllViews();
+        for (int idx = 0; idx < activeSources.size(); idx++) {
+            Drawable d = activeSources.get(idx).getDrawable();
+            if (d == null) continue;
+            Drawable copy = d.getConstantState() != null ? d.getConstantState().newDrawable(app.getResources()).mutate() : d;
+
+            ImageView iv = new ImageView(app);
+            iv.setImageDrawable(copy);
+            iv.setAdjustViewBounds(true);
+            iv.setMaxWidth(maxW);
+            iv.setMaxHeight(iconH);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iv.setColorFilter(tint, PorterDuff.Mode.SRC_IN);
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                iconH
+            );
+            lp.gravity = Gravity.CENTER_VERTICAL;
+            if (idx > 0) lp.setMarginStart(gap);
+            filteredStatusIconsBox.addView(iv, lp);
+        }
+        filteredStatusIconsBox.setVisibility(activeSources.isEmpty() ? View.GONE : View.VISIBLE);
+        invalidateKeyguardMirror();
+    }
+
+    private String getSlotName(View v) {
+        Class<?> cls = v.getClass();
+        Method m;
+        if (slotMethodCache.containsKey(cls)) {
+            m = slotMethodCache.get(cls);
+        } else {
+            try {
+                m = cls.getMethod("getSlot");
+            } catch (Throwable ignored) {
+                m = null;
+            }
+            slotMethodCache.put(cls, m);
+        }
+        if (m == null) return null;
+        try {
+            Object res = m.invoke(v);
+            return res != null ? res.toString() : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private boolean isStatusIconActive(View v) {
+        if (v.getVisibility() != View.VISIBLE) return false;
+        Class<?> cls = v.getClass();
+        Method m;
+        if (visStateMethodCache.containsKey(cls)) {
+            m = visStateMethodCache.get(cls);
+        } else {
+            try {
+                m = cls.getMethod("getVisibleState");
+            } catch (Throwable ignored) {
+                m = null;
+            }
+            visStateMethodCache.put(cls, m);
+        }
+        if (m == null) return true;
+        try {
+            Object st = m.invoke(v);
+            if (st instanceof Integer && ((Integer) st) != 0) return false; // 0 == STATE_ICON, 2 == STATE_HIDDEN
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+
+    private void styleNotifArea() {
+        if (stockNotifArea == null) return;
+        int childCount = (stockNotifArea instanceof ViewGroup) ? ((ViewGroup) stockNotifArea).getChildCount() : 0;
+        if (stockNotifArea instanceof ViewGroup && childCount > 0) {
+            View inner = ((ViewGroup) stockNotifArea).getChildAt(0);
+            if (inner instanceof ViewGroup) childCount = ((ViewGroup) inner).getChildCount();
+        }
+        String sig = cfg.notifSize + "|" + cfg.notifScale + "|" + cfg.notifOffsetY
+            + "|" + cfg.notifColored + "|" + cfg.notifColor + "|" + childCount;
+        if (sig.equals(lastNotifStyleSig)) return;
+        lastNotifStyleSig = sig;
+
+        float sc = (cfg.notifSize / 100f) * (cfg.notifScale / 100f);
+        stockNotifArea.setScaleX(sc);
+        stockNotifArea.setScaleY(sc);
+        stockNotifArea.setPivotX(0f);
+        stockNotifArea.setTranslationY(dp(cfg.notifOffsetY * 0.5f));
+        if (cfg.notifColor != 0 && !cfg.notifColored) {
+            tintRecursive(stockNotifArea, cfg.notifColor);
+        }
+    }
+
+    private void tintRecursive(View v, int color) {
+        if (v instanceof ImageView) {
+            ((ImageView) v).setColorFilter(color, PorterDuff.Mode.SRC_IN);
+        } else if (v instanceof TextView) {
+            ((TextView) v).setTextColor(color);
+        } else if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                tintRecursive(vg.getChildAt(i), color);
+            }
+        }
+    }
+
+    private void applyIconBackground(LinearLayout box) {
+        if (box == null) return;
+        if (cfg.iconBgEnabled && box.getChildCount() > 0) {
+            GradientDrawable gd = new GradientDrawable();
+            gd.setColor(cfg.iconBgColor);
+            gd.setCornerRadius(dp(cfg.iconBgCornerRadius));
+            box.setBackground(gd);
+            box.setPaddingRelative(dpInt(4), dpInt(1), dpInt(4), dpInt(1));
+        } else {
+            box.setBackground(null);
+            box.setPaddingRelative(0, 0, 0, 0);
+        }
+    }
+
+    private void enforceZeroHostEdgePadding() {
+        if (statusBarRoot == null) return;
+        if (origRootPad == null) {
+            origRootPad = new int[]{
+                statusBarRoot.getPaddingLeft(), statusBarRoot.getPaddingTop(),
+                statusBarRoot.getPaddingRight(), statusBarRoot.getPaddingBottom()
+            };
+        }
+        if (statusBarRoot.getPaddingLeft() != 0 || statusBarRoot.getPaddingRight() != 0) {
+            statusBarRoot.setPadding(0, statusBarRoot.getPaddingTop(), 0, statusBarRoot.getPaddingBottom());
+        }
+        if (statusBarIconsFrame != null) {
+            if (origIconsPad == null) {
+                origIconsPad = new int[]{
+                    statusBarIconsFrame.getPaddingLeft(), statusBarIconsFrame.getPaddingTop(),
+                    statusBarIconsFrame.getPaddingRight(), statusBarIconsFrame.getPaddingBottom()
+                };
+            }
+            if (statusBarIconsFrame.getPaddingLeft() != 0 || statusBarIconsFrame.getPaddingRight() != 0) {
+                statusBarIconsFrame.setPadding(0, 0, 0, 0);
+            }
+        }
+        // Walk up 3 ancestor containers (e.g. PhoneStatusBarWindowView / FrameLayout) to zero any HyperOS rounded-corner edge padding!
+        View curParent = statusBarRoot.getParent() instanceof View ? (View) statusBarRoot.getParent() : null;
+        for (int level = 0; level < 3 && curParent instanceof ViewGroup; level++) {
+            ViewGroup vg = (ViewGroup) curParent;
+            if (level == 0 && origParentPad == null) {
+                origParentPad = new int[]{
+                    vg.getPaddingLeft(), vg.getPaddingTop(),
+                    vg.getPaddingRight(), vg.getPaddingBottom()
+                };
+            }
+            if (vg.getPaddingLeft() != 0 || vg.getPaddingRight() != 0) {
+                vg.setPadding(0, vg.getPaddingTop(), 0, vg.getPaddingBottom());
+            }
+            if (vg.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams pmlp = (ViewGroup.MarginLayoutParams) vg.getLayoutParams();
+                if (pmlp.leftMargin != 0 || pmlp.rightMargin != 0) {
+                    pmlp.leftMargin = 0;
+                    pmlp.rightMargin = 0;
+                    vg.setLayoutParams(pmlp);
+                }
+            }
+            curParent = vg.getParent() instanceof View ? (View) vg.getParent() : null;
+        }
+        if (statusBarRoot.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) statusBarRoot.getLayoutParams();
+            if (mlp.leftMargin != 0 || mlp.rightMargin != 0) {
+                mlp.leftMargin = 0;
+                mlp.rightMargin = 0;
+                statusBarRoot.setLayoutParams(mlp);
+            }
+        }
+        // Also clear stock padding on NotificationIconArea and its inner NotificationIconContainer
+        if (stockNotifArea != null) {
+            if (stockNotifArea.getPaddingLeft() != 0 || stockNotifArea.getPaddingRight() != 0) {
+                stockNotifArea.setPadding(0, stockNotifArea.getPaddingTop(), 0, stockNotifArea.getPaddingBottom());
+            }
+            if (stockNotifArea instanceof ViewGroup && ((ViewGroup) stockNotifArea).getChildCount() > 0) {
+                View inner = ((ViewGroup) stockNotifArea).getChildAt(0);
+                if (inner != null && (inner.getPaddingLeft() != 0 || inner.getPaddingRight() != 0)) {
+                    inner.setPadding(0, inner.getPaddingTop(), 0, inner.getPaddingBottom());
+                }
+            }
+        }
+        if (!loggedBounds && hyperRoot != null && hyperRoot.getWidth() > 0) {
+            loggedBounds = true;
+            StringBuilder sb = new StringBuilder("Ancestors:");
+            View cur = hyperRoot;
+            for (int depth = 0; depth < 6 && cur != null; depth++) {
+                sb.append(" [").append(cur.getClass().getSimpleName())
+                  .append(" x=").append(cur.getLeft()).append("..").append(cur.getRight())
+                  .append(" p=").append(cur.getPaddingLeft()).append(",").append(cur.getPaddingRight()).append("]");
+                if (cur.getParent() instanceof View) cur = (View) cur.getParent();
+                else break;
+            }
+            Log.i(TAG, sb.toString());
+        }
+    }
+
+    private void restoreStockLayout() {
+        if (statusBarRoot != null && origRootPad != null) {
+            statusBarRoot.setPadding(origRootPad[0], origRootPad[1], origRootPad[2], origRootPad[3]);
+        }
+        if (statusBarIconsFrame != null && origIconsPad != null) {
+            statusBarIconsFrame.setPadding(origIconsPad[0], origIconsPad[1], origIconsPad[2], origIconsPad[3]);
+        }
+        if (statusBarRoot != null && statusBarRoot.getParent() instanceof ViewGroup && origParentPad != null) {
+            ((ViewGroup) statusBarRoot.getParent()).setPadding(origParentPad[0], origParentPad[1], origParentPad[2], origParentPad[3]);
+        }
+        if (weatherAnimView != null) {
+            weatherAnimView.stop();
+            detachFromParent(weatherAnimView);
+        }
+        if (batteryBarView != null) {
+            detachFromParent(batteryBarView);
+        }
+        if (hyperRoot != null) {
+            hyperRoot.removeAllViews();
+            detachFromParent(hyperRoot);
+        }
+        for (Map.Entry<View, ViewGroup> entry : origParents.entrySet()) {
+            View v = entry.getKey();
+            ViewGroup origParent = entry.getValue();
+            if (v != null && origParent != null && v.getParent() != origParent) {
+                detachFromParent(v);
+                Integer idx = origIndices.get(v);
+                int safeIdx = (idx != null && idx >= 0 && idx <= origParent.getChildCount()) ? idx : origParent.getChildCount();
+                ViewGroup.LayoutParams lp = origLps.get(v);
+                if (lp != null) origParent.addView(v, safeIdx, lp);
+                else origParent.addView(v, safeIdx);
+                v.setScaleX(1f);
+                v.setScaleY(1f);
+            }
+        }
+        if (statusBarContents != null) {
+            statusBarContents.setVisibility(View.VISIBLE);
+            statusBarContents.setAlpha(1f);
+        }
+        restoreKeyguardStockContent();
+        restoreControlCenterFakeBar();
+        if (keyguardMirrorView != null) {
+            detachFromParent(keyguardMirrorView);
+        }
+        if (statusBarRoot != null && originalStatusBarHeight > 0 && statusBarRoot.getLayoutParams() != null) {
+            statusBarRoot.getLayoutParams().height = originalStatusBarHeight;
+            statusBarRoot.requestLayout();
+        }
+    }
+
+    private void syncAdaptiveTint() {
+        int detected = lastDetectedTint;
+        if (shouldMirrorKeyguard() && isKeyguardBarVisible() && keyguardTintSource != null) {
+            int c = keyguardTintSource.getCurrentTextColor();
+            if (Color.alpha(c) > 60) detected = c;
+        } else if (stockClock instanceof TextView) {
+            int c = ((TextView) stockClock).getCurrentTextColor();
+            if (Color.alpha(c) > 60) detected = c;
+        }
+        if (detected != lastDetectedTint) {
+            lastDetectedTint = detected;
+            if (widgets != null) widgets.setTintColor(detected);
+            if (dualSignalView != null) dualSignalView.setTintColor(detected);
+            if (customWifiView != null) customWifiView.setTintColor(detected);
+            if (customBatteryView != null) customBatteryView.setTintColor(detected);
+            if (stockBatteryMirrorView != null) stockBatteryMirrorView.refresh();
+            syncFilteredStatusIcons();
+            invalidateKeyguardMirror();
+        }
+    }
+
+    private LinearLayout makeRowBox(int gravity) {
+        LinearLayout ll = new LinearLayout(app);
+        ll.setOrientation(LinearLayout.HORIZONTAL);
+        ll.setGravity(gravity);
+        ll.setClipChildren(true);
+        ll.setClipToPadding(true);
+        return ll;
+    }
+
+    private LinearLayout.LayoutParams wrapLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        return lp;
+    }
+
+    private void detachFromParent(View v) {
+        if (v != null && v.getParent() instanceof ViewGroup) {
+            ((ViewGroup) v.getParent()).removeView(v);
+        }
+    }
+
+    private String readFileText(String path) {
+        try {
+            File f = new File(path);
+            if (!f.canRead()) return null;
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new FileReader(f))) {
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line).append('\n');
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private float dp(float v) {
+        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, app.getResources().getDisplayMetrics());
+    }
+
+    private int dpInt(float v) {
+        return Math.round(dp(v));
+    }
+}

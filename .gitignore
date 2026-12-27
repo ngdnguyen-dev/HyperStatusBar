@@ -1,0 +1,17 @@
+# Build artifacts & release archives (releases are published on GitHub Releases)
+build/
+*.zip
+*.apk
+*.dex
+*.class
+*.o
+*.so
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.iml
+*.log

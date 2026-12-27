@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Thanh tiêu đề cố định -->
+  <header class="topbar">
+    <div class="brand">
+      <button id="btnBack" class="back-btn hidden" title="Quay lại">‹</button>
+      <div class="brand-logo">⚡</div>
+      <div class="brand-text">
+        <span class="brand-name">HyperStatusBar</span>
+        <span class="ver-pill">2.5</span>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="btnThemePv" class="icon-btn" title="Đổi nền sáng/tối khung xem trước">◐</button>
+      <button id="btnApply" class="icon-btn accent" title="Lưu & Áp dụng ngay">✓</button>
+      <button id="btnRestartUI" class="icon-btn" title="Khởi động lại SystemUI">↻</button>
+    </div>
+  </header>
+
+  <!-- KHUNG XEM TRƯỚC 1:1 TRỰC QUAN (CỐ ĐỊNH TRÊN MỌI TRANG) -->
+  <section class="sticky-preview-wrap">
+    <div class="pv-header">
+      <span class="pv-badge">● XEM TRƯỚC TRỰC TIẾP 1:1</span>
+      <span id="pvSubInfo" class="pv-subinfo">2 hàng • Sóng kép iOS</span>
+    </div>
+    <div id="liveSbShell" class="live-sb-shell dark">
+      <canvas id="pvWeatherCanvas" class="pv-weather-canvas"></canvas>
+      <div id="pvBatBar" class="pv-bat-bar"></div>
+      <div id="pvContent" class="pv-content"></div>
+    </div>
+  </section>
+
+  <main class="page-wrap">
+    <!-- ==================== TRANG CHÍNH ==================== -->
+    <div id="page-home" class="page active">
+      <div class="banner-card">
+        <div class="banner-icon">⊞</div>
+        <div class="banner-info">
+          <div class="banner-title">Bố cục thanh trạng thái</div>
+          <div class="banner-sub">Kéo thả các biểu tượng vào 4 góc — thay đổi hiện ngay lập tức!</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="masterEnabled" />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <!-- Bảng kéo thả 4 góc + Giữa + Khay ẩn -->
+      <div class="board-card">
+        <div class="board-headers">
+          <span>Bên trái</span>
+          <span>Bên phải</span>
+        </div>
+        <div class="board-grid" id="dragBoard">
+          <div class="board-row">
+            <div class="drop-zone left-zone" data-zone="topLeft" id="zone_topLeft"></div>
+            <div class="v-divider"></div>
+            <div class="drop-zone right-zone" data-zone="topRight" id="zone_topRight"></div>
+          </div>
+          <div class="h-divider"></div>
+          <div class="board-row">
+            <div class="drop-zone left-zone" data-zone="bottomLeft" id="zone_bottomLeft"></div>
+            <div class="v-divider"></div>
+            <div class="drop-zone right-zone" data-zone="bottomRight" id="zone_bottomRight"></div>
+          </div>
+        </div>
+        <div class="center-bar">
+          <span class="center-title">Ở giữa</span>
+          <div class="drop-zone center-zone" data-zone="center" id="zone_center"></div>
+        </div>
+        <div class="hidden-tray">
+          <span class="tray-title">Đang ẩn (kéo thả lên khung trên hoặc chạm để thêm)</span>
+          <div class="drop-zone tray-zone" data-zone="hidden" id="zone_hidden"></div>
+        </div>
+      </div>
+
+      <!-- Công tắc bật 2 hàng & đồng bộ màn khoá -->
+      <div class="menu-card">
+        <div class="row-item">
+          <div class="item-icon">⊞</div>
+          <div class="item-text">
+            <b>Thanh trạng thái 2 hàng</b>
+            <small>Bật bố cục 2 dòng trên/dưới tuỳ biến hoàn toàn</small>
+          </div>
+          <label class="switch">
+            <input type="checkbox" data-path="dualRow.enabled" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon">🔒</div>
+          <div class="item-text">
+            <b>Màn hình khoá dùng thanh tuỳ biến</b>
+            <small>Bật: hiện thanh 2 hàng tuỳ biến • Tắt: hiện thanh trạng thái gốc mặc định của máy</small>
+          </div>
+          <label class="switch">
+            <input type="checkbox" data-path="dualRow.showOnLockscreen" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon">✨</div>
+          <div class="item-text">
+            <b>Chống nháy thanh gốc khi vuốt Control Center</b>
+            <small>Ẩn thanh icon gốc nháy lên/xuống lúc vuốt Trung tâm điều khiển (vẫn giữ nguyên giao diện khi mở)</small>
+          </div>
+          <select data-path="dualRow.controlCenterBarMode">
+            <option value="smart">Thông minh (Bỏ hiệu ứng nhảy, giữ icon CC)</option>
+            <option value="hide_all">Ẩn toàn bộ thanh gốc khi vuốt</option>
+            <option value="hide_fake">Chỉ ẩn thanh bay giả mép trên</option>
+            <option value="off">Mặc định hệ thống</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Danh sách các mục tuỳ biến -->
+      <div class="menu-list">
+        <button class="menu-row" data-nav="resize">
+          <div class="item-icon">⤢</div>
+          <div class="item-text"><b>Kích thước &amp; Vùng camera</b><small>Chiều cao, lề góc bo, tỉ lệ trái/phải, vị trí nốt ruồi</small></div>
+          <span class="chev">›</span>
+        </button>
+        <button class="menu-row" data-nav="island">
+          <div class="item-icon">▯</div>
+          <div class="item-text"><b>Đảo linh động (Dynamic Island)</b><small>Hiển thị mục ở giữa, tỉ lệ &amp; vị trí dọc</small></div>
+          <span class="chev">›</span>
+        </button>
+        <button class="menu-row" data-nav="battery">
+          <div class="item-icon">🔋</div>
+          <div class="item-text"><b>Pin &amp; Thanh năng lượng</b><small>Thanh pin mép trên/dưới, kiểu biểu tượng pin, màu theo % pin</small></div>
+          <span class="chev">›</span>
+        </button>
+        <button class="menu-row" data-nav="clock">
+          <div class="item-icon">🕒</div>
+          <div class="item-text"><b>Đồng hồ</b><small>Màu sắc, cỡ chữ, kiểu chữ, hiệu ứng đổi số, hiện giây</small></div>
+          <span class="chev">›</span>
+        </button>
+        <button class="menu-row" data-nav="netspeed">
+          <div class="item-icon">⏱</div>
+          <div class="item-text"><b>Tốc độ mạng</b><small>1 dòng / 2 dòng ▲▼, màu, cỡ chữ, chu kỳ cập nhật</small></div>
+          <span class="chev">›</span>
+        </button>
+        <button class="menu-row" data-nav="network">
+          <div class="item-icon">📶</div>
+          <div class="item-text"><b>Sóng kép &amp; Mạng di động</b><small>Sóng kép kiểu iOS / MIUI, số dBm, Wi-Fi, ẩn VoLTE/VoWiFi</small></div>
+          <span class="chev">›</span>
+        </button>
+        <button class="menu-row" data-nav="notifications">
+          <div class="item-icon">🔔</div>
+          <div class="item-text"><b>Biểu tượng thông báo</b><small>Đảo thứ tự, biểu tượng có màu gốc, kích thước &amp; tỉ lệ</small></div>
+          <span class="chev">›</span>
+        </button>
+        <button class="menu-row" data-nav="statusicons">
+          <div class="item-icon">⚙</div>
+          <div class="item-text"><b>Biểu tượng trạng thái</b><small>Màu, kích thước &amp; ẩn từng mục (Bluetooth, Im lặng, NFC...)</small></div>
+          <span class="chev">›</span>
+        </button>
+        <button class="menu-row" data-nav="date">
+          <div class="item-icon">📅</div>
+          <div class="item-text"><b>Ngày tháng</b><small>Hiện ngày, màu sắc, cỡ chữ, định dạng tuỳ chọn</small></div>
+          <span class="chev">›</span>
+        </button>
+        <button class="menu-row" data-nav="weather">
+          <div class="item-icon">🌡</div>
+          <div class="item-text"><b>Thời tiết &amp; Thông số Pin / CPU / W</b><small>Nhiệt độ pin, nhiệt độ CPU, dòng mA, công suất W &amp; hiệu ứng mưa/mây</small></div>
+          <span class="chev">›</span>
+        </button>
+        <button class="menu-row" data-nav="iconbg">
+          <div class="item-icon">▭</div>
+          <div class="item-text"><b>Nền biểu tượng thanh trạng thái</b><small>Tạo khung nền viên thuốc bo tròn sau các nhóm biểu tượng</small></div>
+          <span class="chev">›</span>
+        </button>
+        <button class="menu-row" data-nav="other">
+          <div class="item-icon">🛠</div>
+          <div class="item-text"><b>Tuỳ chọn hệ thống khác</b><small>Khoá 120Hz, tắt Joyose, chỉnh DPI, Hiện chấm chạm, Nguồn nhanh</small></div>
+          <span class="chev">›</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ==================== KÍCH THƯỚC & VÙNG CAMERA ==================== -->
+    <div id="page-resize" class="page">
+      <div class="sub-banner"><div class="item-icon">⤢</div><b>Tuỳ chỉnh kích thước thanh trạng thái</b></div>
+      <div class="group-card">
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↕</div><span>Chiều cao thanh trạng thái (0 = mặc định 124px)</span><b class="val" data-val="dualRow.heightPx">0</b></div>
+          <input type="range" min="0" max="160" step="2" data-path="dualRow.heightPx" />
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">▯</div>
+          <div class="item-text"><b>Hiện mục ở giữa khi mở Đảo linh động</b></div>
+          <label class="switch"><input type="checkbox" data-path="dualRow.showCenterWhenIsland" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">🕒</div>
+          <div class="item-text"><b>Đồng hồ trải dài 2 hàng</b><small>Phóng đồng hồ chiếm trọn 2 dòng bên trái</small></div>
+          <label class="switch"><input type="checkbox" data-path="dualRow.clockSpan2Rows" /><span class="slider"></span></label>
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⊤</div><span>Lề từ mép trên</span><b class="val" data-val="dualRow.marginTop">0</b></div>
+          <input type="range" min="0" max="30" step="1" data-path="dualRow.marginTop" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↔</div><span>Lề trái / phải chung</span><b class="val" data-val="dualRow.marginHoriz">0</b></div>
+          <input type="range" min="0" max="40" step="1" data-path="dualRow.marginHoriz" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách giữa các cụm biểu tượng (dp)</span><b class="val" data-val="dualRow.slotGap">2</b></div>
+          <input type="range" min="0" max="16" step="1" data-path="dualRow.slotGap" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">◧</div><span>Tỉ lệ chiều rộng Bên trái / Bên phải (%)</span><b class="val" data-val="dualRow.leftRatio">50</b></div>
+          <input type="range" min="25" max="75" step="1" data-path="dualRow.leftRatio" />
+        </div>
+      </div>
+
+      <div class="group-title">Lề riêng từng dòng (Hàng 1 &amp; Hàng 2)</div>
+      <div class="group-card">
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⇤</div><span>Lề trái — Hàng 1 (tránh góc bo trên)</span><b class="val" data-val="dualRow.row1MarginLeft">18</b></div>
+          <input type="range" min="0" max="80" step="1" data-path="dualRow.row1MarginLeft" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⇥</div><span>Lề phải — Hàng 1 (tránh góc bo trên)</span><b class="val" data-val="dualRow.row1MarginRight">18</b></div>
+          <input type="range" min="0" max="80" step="1" data-path="dualRow.row1MarginRight" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⇤</div><span>Lề trái — Hàng 2</span><b class="val" data-val="dualRow.row2MarginLeft">10</b></div>
+          <input type="range" min="0" max="80" step="1" data-path="dualRow.row2MarginLeft" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⇥</div><span>Lề phải — Hàng 2</span><b class="val" data-val="dualRow.row2MarginRight">10</b></div>
+          <input type="range" min="0" max="80" step="1" data-path="dualRow.row2MarginRight" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↕</div><span>Khoảng cách giữa Hàng 1 &amp; Hàng 2</span><b class="val" data-val="dualRow.rowGap">0</b></div>
+          <input type="range" min="-8" max="20" step="1" data-path="dualRow.rowGap" />
+        </div>
+      </div>
+
+      <div class="group-title">Cài đặt vùng camera (Notch / Đục lỗ)</div>
+      <div class="group-card">
+        <div class="row-item">
+          <div class="item-icon sm">◎</div>
+          <div class="item-text"><b>Vị trí camera trên màn hình</b></div>
+          <select data-path="dualRow.cameraLocation">
+            <option value="center">Giữa màn hình</option>
+            <option value="left">Góc trái</option>
+            <option value="right">Góc phải</option>
+            <option value="none">Không chừa khoảng</option>
+          </select>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">⫶</div>
+          <div class="item-text"><b>Chừa khoảng camera ở hàng nào</b></div>
+          <select data-path="dualRow.cameraPosition">
+            <option value="both">Cả 2 hàng</option>
+            <option value="top">Chỉ hàng trên</option>
+            <option value="bottom">Chỉ hàng dưới</option>
+          </select>
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⇔</div><span>Độ rộng khoảng camera (mặc định 80)</span><b class="val" data-val="dualRow.cameraWidth">80</b></div>
+          <input type="range" min="0" max="180" step="2" data-path="dualRow.cameraWidth" />
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== ĐẢO LINH ĐỘNG ==================== -->
+    <div id="page-island" class="page">
+      <div class="sub-banner"><div class="item-icon">▯</div><b>Tuỳ chỉnh Đảo linh động</b></div>
+      <div class="group-card">
+        <div class="row-item">
+          <div class="item-icon sm">▯</div>
+          <div class="item-text"><b>Hiện phần tử ở giữa khi mở đảo</b></div>
+          <label class="switch"><input type="checkbox" data-path="dualRow.showCenterWhenIsland" /><span class="slider"></span></label>
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⤢</div><span>Tỉ lệ kích thước viên thuốc (%)</span><b class="val" data-val="island.scale">100</b></div>
+          <input type="range" min="60" max="140" step="5" data-path="island.scale" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển theo chiều dọc</span><b class="val" data-val="island.offsetY">0</b></div>
+          <input type="range" min="-20" max="20" step="1" data-path="island.offsetY" />
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== PIN & THANH NĂNG LƯỢNG ==================== -->
+    <div id="page-battery" class="page">
+      <div class="sub-banner"><div class="item-icon">🔋</div><b>Tuỳ chỉnh Pin &amp; Thanh năng lượng</b></div>
+
+      <div class="group-title">Cài đặt thanh pin (Battery Bar)</div>
+      <div class="group-card">
+        <div class="row-item"><div class="item-icon sm">▬</div><div class="item-text"><b>Hiện thanh pin trên thanh trạng thái</b></div><label class="switch"><input type="checkbox" data-path="battery.barEnabled" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">🔒</div><div class="item-text"><b>Hiện thanh pin trên màn hình khoá</b></div><label class="switch"><input type="checkbox" data-path="battery.barLockscreen" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">⚡</div><div class="item-text"><b>Hiệu ứng chạy sáng khi đang sạc</b></div><label class="switch"><input type="checkbox" data-path="battery.barAnimateCharging" /><span class="slider"></span></label></div>
+        <div class="row-item">
+          <div class="item-icon sm">━</div><div class="item-text"><b>Vị trí &amp; kiểu thanh pin</b></div>
+          <select data-path="battery.barStyle">
+            <option value="edge">Mép trên (từ trái sang)</option>
+            <option value="center">Mép trên (từ giữa toả ra)</option>
+            <option value="bottom">Mép dưới</option>
+          </select>
+        </div>
+        <div class="row-item color-row" data-pick="battery.barColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu thanh pin bình thường</b><small data-hex="battery.barColor"></small></div><div class="swatch" data-swatch="battery.barColor"></div></div>
+        <div class="row-item color-row" data-pick="battery.barChargingColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu thanh pin khi đang sạc</b><small data-hex="battery.barChargingColor"></small></div><div class="swatch" data-swatch="battery.barChargingColor"></div></div>
+        <div class="row-item color-row" data-pick="battery.barLowColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu cảnh báo pin yếu (&le;20%)</b><small data-hex="battery.barLowColor"></small></div><div class="swatch" data-swatch="battery.barLowColor"></div></div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">━</div><span>Độ dày thanh pin (dp)</span><b class="val" data-val="battery.barThickness">2</b></div>
+          <input type="range" min="1" max="8" step="1" data-path="battery.barThickness" />
+        </div>
+        <div class="row-item"><div class="item-icon sm">🌈</div><div class="item-text"><b>Bật màu chuyển sắc (Gradient)</b></div><label class="switch"><input type="checkbox" data-path="battery.barGradient" /><span class="slider"></span></label></div>
+        <div class="row-item color-row" data-pick="battery.barGradMiddle"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu ở chính giữa</b><small data-hex="battery.barGradMiddle"></small></div><div class="swatch" data-swatch="battery.barGradMiddle"></div></div>
+        <div class="row-item color-row" data-pick="battery.barGradEdge"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chính hai bên mép</b><small data-hex="battery.barGradEdge"></small></div><div class="swatch" data-swatch="battery.barGradEdge"></div></div>
+        <div class="row-item color-row" data-pick="battery.barGradShade"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu đậm ngoài cùng</b><small data-hex="battery.barGradShade"></small></div><div class="swatch" data-swatch="battery.barGradShade"></div></div>
+      </div>
+
+      <div class="group-title">Kiểu biểu tượng pin &amp; số phần trăm</div>
+      <div class="group-card">
+        <div class="row-item"><div class="item-icon sm">🔋</div><div class="item-text"><b>Hiện biểu tượng pin</b></div><label class="switch"><input type="checkbox" data-path="battery.showIcon" /><span class="slider"></span></label></div>
+        <div class="row-item">
+          <div class="item-icon sm">100</div><div class="item-text"><b>Kiểu hiển thị % pin</b></div>
+          <select data-path="battery.percentMode">
+            <option value="inside">[100] Số nằm trong pin</option>
+            <option value="outside">[ ] 100% Nằm bên ngoài</option>
+            <option value="icon_only">Chỉ biểu tượng pin</option>
+            <option value="text_only">Chỉ hiện số phần trăm</option>
+          </select>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">▭</div><div class="item-text"><b>Hình dáng biểu tượng pin</b><small>Chọn "Mặc định hệ thống" để giữ nguyên icon &amp; chữ pin gốc HyperOS</small></div>
+          <select data-path="battery.iconStyle">
+            <option value="default">Mặc định hệ thống (HyperOS)</option>
+            <option value="rect">Hình chữ nhật (Tuỳ chỉnh)</option>
+            <option value="oval">Viên thuốc (Bo tròn)</option>
+            <option value="circle">Vòng tròn</option>
+          </select>
+        </div>
+        <div class="row-item"><div class="item-icon sm">%</div><div class="item-text"><b>Ẩn ký tự %</b></div><label class="switch"><input type="checkbox" data-path="battery.hidePercentSign" /><span class="slider"></span></label></div>
+      </div>
+
+      <div class="group-title">Kích thước biểu tượng &amp; phần trăm</div>
+      <div class="group-card">
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⤢</div><span>Kích thước biểu tượng (%)</span><b class="val" data-val="battery.iconSize">100</b></div><input type="range" min="60" max="150" step="5" data-path="battery.iconSize" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⤢</div><span>Tỉ lệ thu phóng (%)</span><b class="val" data-val="battery.iconScale">100</b></div><input type="range" min="60" max="150" step="5" data-path="battery.iconScale" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách pin với biểu tượng cạnh (dp)</span><b class="val" data-val="battery.iconSpacing">0</b></div><input type="range" min="-4" max="20" step="1" data-path="battery.iconSpacing" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển lên / xuống biểu tượng pin</span><b class="val" data-val="battery.offsetY">0</b></div><input type="range" min="-14" max="14" step="1" data-path="battery.offsetY" /></div>
+        <div class="row-item color-row" data-pick="battery.percentColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu nhuộm tổng thể biểu tượng Pin</b><small data-hex="battery.percentColor"></small></div><div class="swatch" data-swatch="battery.percentColor"></div></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">%</div><span>Cỡ chữ số phần trăm (khi dùng pin tuỳ chỉnh)</span><b class="val" data-val="battery.percentSize">11</b></div><input type="range" min="7" max="18" step="1" data-path="battery.percentSize" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⚡</div><span>Kích thước tia sét sạc (%)</span><b class="val" data-val="battery.chargeIconSize">100</b></div><input type="range" min="60" max="150" step="5" data-path="battery.chargeIconSize" /></div>
+      </div>
+
+      <div class="group-title">Màu sắc theo từng mức pin</div>
+      <div class="group-card">
+        <div class="row-item color-row" data-pick="battery.color20"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu khi pin dưới 20%</b><small data-hex="battery.color20"></small></div><div class="swatch" data-swatch="battery.color20"></div></div>
+        <div class="row-item color-row" data-pick="battery.color40"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu khi pin dưới 40%</b><small data-hex="battery.color40"></small></div><div class="swatch" data-swatch="battery.color40"></div></div>
+        <div class="row-item color-row" data-pick="battery.color60"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu khi pin dưới 60%</b><small data-hex="battery.color60"></small></div><div class="swatch" data-swatch="battery.color60"></div></div>
+        <div class="row-item color-row" data-pick="battery.color80"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu khi pin dưới 80%</b><small data-hex="battery.color80"></small></div><div class="swatch" data-swatch="battery.color80"></div></div>
+        <div class="row-item color-row" data-pick="battery.color100"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu khi pin dưới 100%</b><small data-hex="battery.color100"></small></div><div class="swatch" data-swatch="battery.color100"></div></div>
+        <div class="row-item color-row" data-pick="battery.insideTextColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu số % bên trong pin</b><small data-hex="battery.insideTextColor"></small></div><div class="swatch" data-swatch="battery.insideTextColor"></div></div>
+        <div class="row-item color-row" data-pick="battery.chargeIconColor"><div class="item-icon sm">⚡</div><div class="item-text"><b>Màu tia sét đang sạc</b><small data-hex="battery.chargeIconColor"></small></div><div class="swatch" data-swatch="battery.chargeIconColor"></div></div>
+      </div>
+    </div>
+
+    <!-- ==================== ĐỒNG HỒ ==================== -->
+    <div id="page-clock" class="page">
+      <div class="sub-banner"><div class="item-icon">🕒</div><b>Tuỳ chỉnh đồng hồ</b></div>
+      <div class="group-card">
+        <div class="row-item"><div class="item-icon sm">🕒</div><div class="item-text"><b>Hiện đồng hồ</b></div><label class="switch"><input type="checkbox" data-path="clock.show" /><span class="slider"></span></label></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">Aa</div><span>Cỡ chữ đồng hồ</span><b class="val" data-val="clock.size">13</b></div><input type="range" min="8" max="22" step="1" data-path="clock.size" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách lề ngang</span><b class="val" data-val="clock.spacing">4</b></div><input type="range" min="0" max="30" step="1" data-path="clock.spacing" /></div>
+        <div class="row-item color-row" data-pick="clock.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chữ đồng hồ</b><small data-hex="clock.color"></small></div><div class="swatch" data-swatch="clock.color"></div></div>
+        <div class="row-item">
+          <div class="item-icon sm">Tt</div><div class="item-text"><b>Kiểu chữ (Font)</b></div>
+          <select data-path="clock.font">
+            <option value="bold">Đậm (Mặc định)</option>
+            <option value="default">Thường</option>
+            <option value="condensed">Hẹp đậm</option>
+            <option value="mono">Đều khoảng (Mono)</option>
+            <option value="serif">Có chân (Serif)</option>
+            <option value="thin">Mảnh nhẹ</option>
+          </select>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">✨</div><div class="item-text"><b>Hiệu ứng khi đổi số</b><small>Chỉ chữ số thay đổi mới cuộn/lật mượt (bật Hiện giây để thấy rõ mỗi giây)</small></div>
+          <select data-path="clock.digitsAnim" id="selClockAnim">
+            <option value="move_down">Trượt xuống</option>
+            <option value="move_up">Trượt lên</option>
+            <option value="fade">Mờ dần</option>
+            <option value="scale">Phóng nảy</option>
+            <option value="none">Tắt</option>
+          </select>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">▶</div>
+          <div class="item-text"><b>Xem thử hiệu ứng đổi số ngay</b><small>Chạy thử trực tiếp trên thanh trạng thái thật và khung xem trước</small></div>
+          <button class="pill-btn accent-btn" id="btnTestClockAnim">Thử ngay</button>
+        </div>
+        <div class="row-item"><div class="item-icon sm">:</div><div class="item-text"><b>Nhấp nháy dấu hai chấm (:)</b></div><label class="switch"><input type="checkbox" data-path="clock.blinkingColon" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">⏱</div><div class="item-text"><b>Hiển thị giây</b></div><label class="switch"><input type="checkbox" data-path="clock.showSeconds" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">24</div><div class="item-text"><b>Định dạng 24 giờ</b></div><label class="switch"><input type="checkbox" data-path="clock.format24h" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">0</div><div class="item-text"><b>Thêm số 0 đầu giờ (05:25)</b></div><label class="switch"><input type="checkbox" data-path="clock.leadingZero" /><span class="slider"></span></label></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Tinh chỉnh độ cao dọc</span><b class="val" data-val="clock.offsetY">0</b></div><input type="range" min="-16" max="16" step="1" data-path="clock.offsetY" /></div>
+      </div>
+    </div>
+
+    <!-- ==================== TỐC ĐỘ MẠNG ==================== -->
+    <div id="page-netspeed" class="page">
+      <div class="sub-banner"><div class="item-icon">⏱</div><b>Tuỳ chỉnh tốc độ mạng</b></div>
+      <div class="group-card">
+        <div class="row-item">
+          <div class="item-icon sm">↕</div><div class="item-text"><b>Kiểu hiển thị tốc độ</b></div>
+          <select data-path="netspeed.style">
+            <option value="two_lines">2 dòng (Tải lên ▲ / Tải xuống ▼)</option>
+            <option value="one_line">1 dòng (Tổng tốc độ)</option>
+            <option value="none">Không hiển thị</option>
+          </select>
+        </div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">Aa</div><span>Cỡ chữ</span><b class="val" data-val="netspeed.size">8</b></div><input type="range" min="6" max="18" step="1" data-path="netspeed.size" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách lề ngang</span><b class="val" data-val="netspeed.spacing">4</b></div><input type="range" min="0" max="30" step="1" data-path="netspeed.spacing" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Độ giãn giữa 2 dòng</span><b class="val" data-val="netspeed.verticalHeight">45</b></div><input type="range" min="10" max="100" step="5" data-path="netspeed.verticalHeight" /></div>
+        <div class="row-item color-row" data-pick="netspeed.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chung tốc độ mạng</b><small data-hex="netspeed.color"></small></div><div class="swatch" data-swatch="netspeed.color"></div></div>
+        <div class="row-item color-row" data-pick="netspeed.upColor"><div class="item-icon sm">▲</div><div class="item-text"><b>Màu riêng dòng Tải lên (▲)</b><small data-hex="netspeed.upColor"></small></div><div class="swatch" data-swatch="netspeed.upColor"></div></div>
+        <div class="row-item color-row" data-pick="netspeed.downColor"><div class="item-icon sm">▼</div><div class="item-text"><b>Màu riêng dòng Tải xuống (▼)</b><small data-hex="netspeed.downColor"></small></div><div class="swatch" data-swatch="netspeed.downColor"></div></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển lên / xuống</span><b class="val" data-val="netspeed.offsetY">0</b></div><input type="range" min="-14" max="14" step="1" data-path="netspeed.offsetY" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⏱</div><span>Chu kỳ làm mới (mili giây)</span><b class="val" data-val="netspeed.intervalMs">1000</b></div><input type="range" min="500" max="3000" step="250" data-path="netspeed.intervalMs" /></div>
+        <div class="row-item"><div class="item-icon sm">0</div><div class="item-text"><b>Ẩn khi không có lưu lượng (0K)</b></div><label class="switch"><input type="checkbox" data-path="netspeed.hideZero" /><span class="slider"></span></label></div>
+        <div class="row-item">
+          <div class="item-icon sm">Tt</div><div class="item-text"><b>Kiểu chữ</b></div>
+          <select data-path="netspeed.font">
+            <option value="default">Mặc định</option>
+            <option value="bold">Đậm</option>
+            <option value="condensed">Hẹp đậm</option>
+            <option value="mono">Đều khoảng (Mono)</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== SÓNG KÉP & MẠNG DI ĐỘNG ==================== -->
+    <div id="page-network" class="page">
+      <div class="sub-banner"><div class="item-icon">📶</div><b>Sóng kép, 5G &amp; Wi-Fi chi tiết</b></div>
+
+      <div class="group-title">Cột sóng kép (SIM 1 &amp; SIM 2)</div>
+      <div class="group-card">
+        <div class="row-item"><div class="item-icon sm">📶</div><div class="item-text"><b>Sóng kép 2 hàng (SIM 1 trên, SIM 2 dưới)</b><small>Tắt để hiển thị 2 cột sóng nằm cạnh nhau</small></div><label class="switch"><input type="checkbox" data-path="signal.dualRowSignal" /><span class="slider"></span></label></div>
+        <div class="row-item">
+          <div class="item-icon sm">▂▆</div><div class="item-text"><b>Kiểu dáng cột sóng kép</b></div>
+          <select data-path="signal.style">
+            <option value="ios">iOS chuẩn (4 cột trên + 4 chấm dưới)</option>
+            <option value="standard">MIUI 2 hàng (5 cột trên + 5 vạch dưới)</option>
+            <option value="thick">MIUI Dày đậm</option>
+            <option value="bars2">2 hàng bậc thang cùng chiều</option>
+            <option value="dots">Chấm tròn 2 hàng</option>
+          </select>
+        </div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⤢</div><span>Kích thước cụm sóng (%)</span><b class="val" data-val="signal.scale">100</b></div><input type="range" min="50" max="160" step="5" data-path="signal.scale" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách cụm sóng với icon cạnh (dp)</span><b class="val" data-val="signal.spacing">0</b></div><input type="range" min="-4" max="16" step="1" data-path="signal.spacing" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển lên / xuống cụm sóng</span><b class="val" data-val="signal.offsetY">0</b></div><input type="range" min="-14" max="14" step="1" data-path="signal.offsetY" /></div>
+        <div class="row-item color-row" data-pick="signal.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu cột sóng SIM 1</b><small data-hex="signal.color"></small></div><div class="swatch" data-swatch="signal.color"></div></div>
+        <div class="row-item color-row" data-pick="signal.sim2Color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu cột sóng SIM 2 (riêng biệt)</b><small data-hex="signal.sim2Color"></small></div><div class="swatch" data-swatch="signal.sim2Color"></div></div>
+      </div>
+
+      <div class="group-title">Tuỳ chỉnh riêng chữ loại mạng (5G / 4G+ / 4G)</div>
+      <div class="group-card">
+        <div class="row-item"><div class="item-icon sm">5G</div><div class="item-text"><b>Ẩn chữ 5G / 4G</b></div><label class="switch"><input type="checkbox" data-path="signal.hideMobileType" /><span class="slider"></span></label></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">Aa</div><span>Cỡ chữ 5G / 4G</span><b class="val" data-val="signal.typeSize">11</b></div><input type="range" min="7" max="18" step="1" data-path="signal.typeSize" /></div>
+        <div class="row-item"><div class="item-icon sm">B</div><div class="item-text"><b>Chữ 5G / 4G in đậm</b></div><label class="switch"><input type="checkbox" data-path="signal.typeBold" /><span class="slider"></span></label></div>
+        <div class="row-item color-row" data-pick="signal.typeColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chữ 5G / 4G riêng</b><small data-hex="signal.typeColor"></small></div><div class="swatch" data-swatch="signal.typeColor"></div></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách giữa chữ 5G và cột sóng</span><b class="val" data-val="signal.typeGap">2</b></div><input type="range" min="0" max="12" step="1" data-path="signal.typeGap" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Tinh chỉnh độ cao dọc chữ 5G / 4G</span><b class="val" data-val="signal.typeOffsetY">0</b></div><input type="range" min="-10" max="10" step="1" data-path="signal.typeOffsetY" /></div>
+      </div>
+
+      <div class="group-title">Biểu tượng Wi-Fi</div>
+      <div class="group-card">
+        <div class="row-item color-row" data-pick="signal.wifiColor"><div class="item-icon sm">📡</div><div class="item-text"><b>Màu biểu tượng Wi-Fi</b><small data-hex="signal.wifiColor"></small></div><div class="swatch" data-swatch="signal.wifiColor"></div></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⤢</div><span>Kích thước Wi-Fi (%)</span><b class="val" data-val="signal.wifiScale">100</b></div><input type="range" min="50" max="160" step="5" data-path="signal.wifiScale" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách Wi-Fi với icon cạnh (dp)</span><b class="val" data-val="signal.wifiSpacing">0</b></div><input type="range" min="-4" max="16" step="1" data-path="signal.wifiSpacing" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển lên / xuống Wi-Fi</span><b class="val" data-val="signal.wifiOffsetY">0</b></div><input type="range" min="-14" max="14" step="1" data-path="signal.wifiOffsetY" /></div>
+      </div>
+
+      <div class="group-title">Sóng dạng số (dBm) &amp; Ẩn mục thừa</div>
+      <div class="group-card">
+        <div class="row-item"><div class="item-icon sm">dB</div><div class="item-text"><b>Hiển thị cường độ sóng số (dBm)</b></div><label class="switch"><input type="checkbox" data-path="signal.showDbm" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">2L</div><div class="item-text"><b>Hiện dBm 2 dòng cho 2 SIM</b></div><label class="switch"><input type="checkbox" data-path="signal.dbmTwoRows" /><span class="slider"></span></label></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">Aa</div><span>Cỡ chữ dBm</span><b class="val" data-val="signal.dbmFontSize">9</b></div><input type="range" min="6" max="15" step="1" data-path="signal.dbmFontSize" /></div>
+        <div class="row-item color-row" data-pick="signal.dbmColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chữ dBm riêng</b><small data-hex="signal.dbmColor"></small></div><div class="swatch" data-swatch="signal.dbmColor"></div></div>
+        <div class="row-item"><div class="item-icon sm">HD</div><div class="item-text"><b>Ẩn biểu tượng VoLTE / HD</b></div><label class="switch"><input type="checkbox" data-path="signal.hideVolte" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">Wi</div><div class="item-text"><b>Ẩn biểu tượng VoWiFi</b></div><label class="switch"><input type="checkbox" data-path="signal.hideVowifi" /><span class="slider"></span></label></div>
+      </div>
+    </div>
+
+    <!-- ==================== BIỂU TƯỢNG THÔNG BÁO ==================== -->
+    <div id="page-notifications" class="page">
+      <div class="sub-banner"><div class="item-icon">🔔</div><b>Tuỳ chỉnh biểu tượng thông báo</b></div>
+      <div class="group-card">
+        <div class="row-item"><div class="item-icon sm">⇄</div><div class="item-text"><b>Sắp xếp thông báo theo thứ tự ngược lại</b></div><label class="switch"><input type="checkbox" data-path="notifications.reverseOrder" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">🌈</div><div class="item-text"><b>Biểu tượng thông báo có màu</b><small>Giữ màu gốc rực rỡ của từng ứng dụng</small></div><label class="switch"><input type="checkbox" data-path="notifications.colored" /><span class="slider"></span></label></div>
+        <div class="row-item color-row" data-pick="notifications.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu đồng bộ (khi tắt màu gốc)</b><small data-hex="notifications.color"></small></div><div class="swatch" data-swatch="notifications.color"></div></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⤢</div><span>Kích thước biểu tượng (%)</span><b class="val" data-val="notifications.size">100</b></div><input type="range" min="60" max="150" step="5" data-path="notifications.size" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⤢</div><span>Tỉ lệ thu phóng (%)</span><b class="val" data-val="notifications.scale">110</b></div><input type="range" min="60" max="150" step="5" data-path="notifications.scale" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách giữa các biểu tượng</span><b class="val" data-val="notifications.spacing">0</b></div><input type="range" min="0" max="20" step="1" data-path="notifications.spacing" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển lên / xuống</span><b class="val" data-val="notifications.offsetY">0</b></div><input type="range" min="-14" max="14" step="1" data-path="notifications.offsetY" /></div>
+      </div>
+    </div>
+
+    <!-- ==================== BIỂU TƯỢNG TRẠNG THÁI ==================== -->
+    <div id="page-statusicons" class="page">
+      <div class="sub-banner"><div class="item-icon">⚙</div><b>Tuỳ chỉnh biểu tượng trạng thái</b></div>
+      <div class="group-card">
+        <div class="row-item color-row" data-pick="statusIcons.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu biểu tượng trạng thái</b><small data-hex="statusIcons.color"></small></div><div class="swatch" data-swatch="statusIcons.color"></div></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⤢</div><span>Kích thước biểu tượng (%)</span><b class="val" data-val="statusIcons.size">100</b></div><input type="range" min="60" max="160" step="5" data-path="statusIcons.size" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⤢</div><span>Tỉ lệ thu phóng (%)</span><b class="val" data-val="statusIcons.scale">100</b></div><input type="range" min="60" max="160" step="5" data-path="statusIcons.scale" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách giữa các icon (kéo âm để sát hơn)</span><b class="val" data-val="statusIcons.spacing">0</b></div><input type="range" min="-6" max="16" step="1" data-path="statusIcons.spacing" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển lên / xuống</span><b class="val" data-val="statusIcons.offsetY">0</b></div><input type="range" min="-14" max="14" step="1" data-path="statusIcons.offsetY" /></div>
+      </div>
+      <div class="group-title">Ẩn từng biểu tượng trạng thái</div>
+      <div class="group-card">
+        <div class="row-item"><div class="item-icon sm">ᛒ</div><div class="item-text"><b>Ẩn Bluetooth</b></div><label class="switch"><input type="checkbox" data-path="statusIcons.hideBluetooth" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">🔕</div><div class="item-text"><b>Ẩn Im lặng / Rung</b></div><label class="switch"><input type="checkbox" data-path="statusIcons.hideMute" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">⏰</div><div class="item-text"><b>Ẩn Báo thức</b></div><label class="switch"><input type="checkbox" data-path="statusIcons.hideAlarm" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">N</div><div class="item-text"><b>Ẩn NFC</b></div><label class="switch"><input type="checkbox" data-path="statusIcons.hideNfc" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">🔑</div><div class="item-text"><b>Ẩn VPN</b></div><label class="switch"><input type="checkbox" data-path="statusIcons.hideVpn" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">🎧</div><div class="item-text"><b>Ẩn Tai nghe</b></div><label class="switch"><input type="checkbox" data-path="statusIcons.hideHeadset" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">●</div><div class="item-text"><b>Ẩn chấm quyền riêng tư (Camera/Mic)</b></div><label class="switch"><input type="checkbox" data-path="statusIcons.hidePrivacyDots" /><span class="slider"></span></label></div>
+      </div>
+    </div>
+
+    <!-- ==================== NGÀY THÁNG ==================== -->
+    <div id="page-date" class="page">
+      <div class="sub-banner"><div class="item-icon">📅</div><b>Tuỳ chỉnh ngày tháng</b></div>
+      <div class="group-card">
+        <div class="row-item"><div class="item-icon sm">📅</div><div class="item-text"><b>Hiển thị ngày tháng</b></div><label class="switch"><input type="checkbox" data-path="date.show" /><span class="slider"></span></label></div>
+        <div class="row-item color-row" data-pick="date.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chữ ngày</b><small data-hex="date.color"></small></div><div class="swatch" data-swatch="date.color"></div></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">Aa</div><span>Cỡ chữ ngày</span><b class="val" data-val="date.size">10</b></div><input type="range" min="7" max="18" step="1" data-path="date.size" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách lề ngang</span><b class="val" data-val="date.spacing">2</b></div><input type="range" min="0" max="30" step="1" data-path="date.spacing" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển lên / xuống</span><b class="val" data-val="date.offsetY">0</b></div><input type="range" min="-14" max="14" step="1" data-path="date.offsetY" /></div>
+        <div class="row-item">
+          <div class="item-icon sm">Tt</div><div class="item-text"><b>Kiểu chữ</b></div>
+          <select data-path="date.font">
+            <option value="default">Mặc định</option>
+            <option value="bold">Đậm</option>
+            <option value="condensed">Hẹp đậm</option>
+            <option value="thin">Mảnh nhẹ</option>
+          </select>
+        </div>
+        <div class="row-item"><div class="item-icon sm">✎</div><div class="item-text"><b>Dùng định dạng ngày tuỳ chỉnh</b></div><label class="switch"><input type="checkbox" data-path="date.customFormatEnabled" /><span class="slider"></span></label></div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">✎</div><span>Nhập mẫu định dạng</span></div>
+          <input type="text" class="text-input" data-path="date.format" placeholder="EEE d MMM" />
+          <div class="preset-row">
+            <button class="pill-btn" data-datefmt="EEE d MMM">Thứ 7 26 Thg 12</button>
+            <button class="pill-btn" data-datefmt="EEEE d MMMM">Đầy đủ thứ ngày</button>
+            <button class="pill-btn" data-datefmt="dd/MM">26/12</button>
+            <button class="pill-btn" data-datefmt="dd/MM/yy">26/12/26</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== THỜI TIẾT & THÔNG SỐ PIN/CPU/W ==================== -->
+    <div id="page-weather" class="page">
+      <div class="sub-banner"><div class="item-icon">🌡</div><b>Thời tiết &amp; Thông số Pin / CPU / W</b></div>
+
+      <div class="group-title">Cục 1: Nhiệt độ (Pin &amp; CPU) — Kéo thả riêng trên bảng 4 góc</div>
+      <div class="group-card">
+        <div class="row-item"><div class="item-icon sm">🌡</div><div class="item-text"><b>Hiện cục Nhiệt độ (Pin / CPU)</b></div><label class="switch"><input type="checkbox" data-path="tempInfo.show" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">🔋</div><div class="item-text"><b>Hiển thị nhiệt độ Pin</b></div><label class="switch"><input type="checkbox" data-path="tempInfo.batteryTemp" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">CPU</div><div class="item-text"><b>Hiển thị nhiệt độ CPU</b></div><label class="switch"><input type="checkbox" data-path="tempInfo.cpuTemp" /><span class="slider"></span></label></div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">✎</div><span>Nhãn chữ Pin &amp; CPU (xoá trống để ẩn chữ)</span></div>
+          <div class="inline-row">
+            <input type="text" class="text-input" data-path="tempInfo.batteryLabel" placeholder="Pin " />
+            <input type="text" class="text-input" data-path="tempInfo.cpuLabel" placeholder="CPU " />
+          </div>
+          <div class="preset-row">
+            <button class="pill-btn" data-templbl="Pin |CPU ">Pin / CPU</button>
+            <button class="pill-btn" data-templbl="P:|C:">P: / C:</button>
+            <button class="pill-btn" data-templbl="|">Ẩn hết chữ</button>
+          </div>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">°C</div><div class="item-text"><b>Đơn vị nhiệt độ</b></div>
+          <select data-path="tempInfo.unit">
+            <option value="°C">Hiện °C (38.5°C)</option>
+            <option value="°">Chỉ hiện ° (38.5°)</option>
+            <option value="">Không hiện đơn vị (38.5)</option>
+          </select>
+        </div>
+        <div class="row-item"><div class="item-icon sm">.5</div><div class="item-text"><b>Hiện số lẻ thập phân Pin (38.5 thay vì 39)</b></div><label class="switch"><input type="checkbox" data-path="tempInfo.batteryDecimal" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">2L</div><div class="item-text"><b>Xếp thành 2 dòng</b></div><label class="switch"><input type="checkbox" data-path="tempInfo.twoRows" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">B</div><div class="item-text"><b>Chữ in đậm</b></div><label class="switch"><input type="checkbox" data-path="tempInfo.bold" /><span class="slider"></span></label></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">Aa</div><span>Cỡ chữ Nhiệt độ</span><b class="val" data-val="tempInfo.size">8</b></div><input type="range" min="6" max="15" step="1" data-path="tempInfo.size" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Giãn cách 2 dòng (%)</span><b class="val" data-val="tempInfo.lineSpacing">88</b></div><input type="range" min="65" max="125" step="2" data-path="tempInfo.lineSpacing" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách ngang (dp)</span><b class="val" data-val="tempInfo.spacing">2</b></div><input type="range" min="0" max="16" step="1" data-path="tempInfo.spacing" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển lên / xuống</span><b class="val" data-val="tempInfo.offsetY">0</b></div><input type="range" min="-12" max="12" step="1" data-path="tempInfo.offsetY" /></div>
+        <div class="row-item color-row" data-pick="tempInfo.batteryColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu riêng Nhiệt độ Pin</b><small data-hex="tempInfo.batteryColor"></small></div><div class="swatch" data-swatch="tempInfo.batteryColor"></div></div>
+        <div class="row-item color-row" data-pick="tempInfo.cpuColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu riêng Nhiệt độ CPU</b><small data-hex="tempInfo.cpuColor"></small></div><div class="swatch" data-swatch="tempInfo.cpuColor"></div></div>
+      </div>
+
+      <div class="group-title">Cục 2: Dòng điện &amp; Công suất (mA / W) — Kéo thả riêng trên bảng 4 góc</div>
+      <div class="group-card">
+        <div class="row-item"><div class="item-icon sm">⚡</div><div class="item-text"><b>Hiện cục Dòng điện &amp; Công suất</b></div><label class="switch"><input type="checkbox" data-path="powerInfo.show" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">mA</div><div class="item-text"><b>Hiển thị dòng điện</b></div><label class="switch"><input type="checkbox" data-path="powerInfo.current" /><span class="slider"></span></label></div>
+        <div class="row-item">
+          <div class="item-icon sm">A</div><div class="item-text"><b>Đơn vị dòng điện</b></div>
+          <select data-path="powerInfo.currentUnit">
+            <option value="mA">mA (463mA)</option>
+            <option value="A">Ampe (0.46A)</option>
+            <option value="">Ẩn đơn vị (463)</option>
+          </select>
+        </div>
+        <div class="row-item"><div class="item-icon sm">±</div><div class="item-text"><b>Hiện dấu + khi sạc / - khi xả</b></div><label class="switch"><input type="checkbox" data-path="powerInfo.showSign" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">W</div><div class="item-text"><b>Hiển thị công suất (W)</b></div><label class="switch"><input type="checkbox" data-path="powerInfo.watt" /><span class="slider"></span></label></div>
+        <div class="row-item">
+          <div class="item-icon sm">W</div><div class="item-text"><b>Đơn vị công suất</b></div>
+          <select data-path="powerInfo.wattUnit">
+            <option value="W">Chữ W hoa (1.8W)</option>
+            <option value="w">Chữ w thường (1.8w)</option>
+            <option value="">Ẩn chữ W (1.8)</option>
+          </select>
+        </div>
+        <div class="row-item"><div class="item-icon sm">.8</div><div class="item-text"><b>Hiện số lẻ công suất (1.8W thay vì 2W)</b></div><label class="switch"><input type="checkbox" data-path="powerInfo.wattDecimal" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">🔌</div><div class="item-text"><b>Chỉ hiện khi đang cắm sạc</b></div><label class="switch"><input type="checkbox" data-path="powerInfo.chargingOnly" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">2L</div><div class="item-text"><b>Xếp thành 2 dòng (mA trên / W dưới)</b></div><label class="switch"><input type="checkbox" data-path="powerInfo.twoRows" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">B</div><div class="item-text"><b>Chữ in đậm</b></div><label class="switch"><input type="checkbox" data-path="powerInfo.bold" /><span class="slider"></span></label></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">Aa</div><span>Cỡ chữ mA / W</span><b class="val" data-val="powerInfo.size">8</b></div><input type="range" min="6" max="15" step="1" data-path="powerInfo.size" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Giãn cách 2 dòng (%)</span><b class="val" data-val="powerInfo.lineSpacing">88</b></div><input type="range" min="65" max="125" step="2" data-path="powerInfo.lineSpacing" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách ngang (dp)</span><b class="val" data-val="powerInfo.spacing">2</b></div><input type="range" min="0" max="16" step="1" data-path="powerInfo.spacing" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển lên / xuống</span><b class="val" data-val="powerInfo.offsetY">0</b></div><input type="range" min="-12" max="12" step="1" data-path="powerInfo.offsetY" /></div>
+        <div class="row-item color-row" data-pick="powerInfo.currentColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu riêng Dòng điện (mA)</b><small data-hex="powerInfo.currentColor"></small></div><div class="swatch" data-swatch="powerInfo.currentColor"></div></div>
+        <div class="row-item color-row" data-pick="powerInfo.wattColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu riêng Công suất (W)</b><small data-hex="powerInfo.wattColor"></small></div><div class="swatch" data-swatch="powerInfo.wattColor"></div></div>
+      </div>
+
+      <div class="group-title">Thời tiết &amp; Hiệu ứng trên thanh trạng thái</div>
+      <div class="group-card">
+        <div class="row-item"><div class="item-icon sm">☀</div><div class="item-text"><b>Hiện nhiệt độ thời tiết</b></div><label class="switch"><input type="checkbox" data-path="weather.show" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">🌧</div><div class="item-text"><b>Hiệu ứng thời tiết động</b><small>Mây trôi, mưa rơi hoặc tuyết rơi ngay trên thanh trạng thái</small></div><label class="switch"><input type="checkbox" data-path="weather.animEnabled" /><span class="slider"></span></label></div>
+        <div class="row-item">
+          <div class="item-icon sm">☁</div><div class="item-text"><b>Kiểu hiệu ứng</b></div>
+          <select data-path="weather.animStyle">
+            <option value="rain_clouds">Mây &amp; Mưa rơi</option>
+            <option value="snow">Mây &amp; Tuyết rơi</option>
+            <option value="clouds">Chỉ mây trôi</option>
+            <option value="sun">Ánh nắng nhẹ</option>
+          </select>
+        </div>
+        <div class="row-item color-row" data-pick="weather.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chữ thời tiết</b><small data-hex="weather.color"></small></div><div class="swatch" data-swatch="weather.color"></div></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">Aa</div><span>Cỡ chữ thời tiết</span><b class="val" data-val="weather.size">11</b></div><input type="range" min="7" max="18" step="1" data-path="weather.size" /></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách lề ngang</span><b class="val" data-val="weather.spacing">4</b></div><input type="range" min="0" max="30" step="1" data-path="weather.spacing" /></div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">🌡</div><span>Nhiệt độ hiển thị</span><button class="pill-btn" id="btnFetchWeather">Lấy tự động</button></div>
+          <div class="inline-row">
+            <input type="text" class="text-input short" data-path="weather.icon" placeholder="☀" />
+            <input type="text" class="text-input" data-path="weather.text" placeholder="24°C" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== NỀN BIỂU TƯỢNG ==================== -->
+    <div id="page-iconbg" class="page">
+      <div class="sub-banner"><div class="item-icon">▭</div><b>Nền bo tròn sau nhóm biểu tượng</b></div>
+      <div class="group-card">
+        <div class="row-item"><div class="item-icon sm">▭</div><div class="item-text"><b>Bật nền viên thuốc</b></div><label class="switch"><input type="checkbox" data-path="iconBg.enabled" /><span class="slider"></span></label></div>
+        <div class="row-item color-row" data-pick="iconBg.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu nền (chỉnh được độ trong suốt A)</b><small data-hex="iconBg.color"></small></div><div class="swatch" data-swatch="iconBg.color"></div></div>
+        <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⌜</div><span>Độ bo góc</span><b class="val" data-val="iconBg.cornerRadius">10</b></div><input type="range" min="0" max="24" step="1" data-path="iconBg.cornerRadius" /></div>
+      </div>
+    </div>
+
+    <!-- ==================== TUỲ CHỌN HỆ THỐNG KHÁC ==================== -->
+    <div id="page-other" class="page">
+      <div class="sub-banner"><div class="item-icon">🛠</div><b>Tuỳ chọn hệ thống nhanh (Root)</b></div>
+      <div class="group-card">
+        <div class="row-item">
+          <div class="item-icon sm">⚡</div>
+          <div class="item-text"><b>Khoá tần số quét màn hình</b><small>Giữ cố định tần số quét trên mọi ứng dụng</small></div>
+          <div class="preset-row">
+            <button class="pill-btn" data-hz="120">120Hz</button>
+            <button class="pill-btn" data-hz="90">90Hz</button>
+            <button class="pill-btn" data-hz="60">60Hz</button>
+            <button class="pill-btn" data-hz="auto">Mặc định</button>
+          </div>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">🎮</div>
+          <div class="item-text"><b>Ép 120Hz khi chơi game</b><small>Vô hiệu hoá giới hạn FPS của Joyose</small></div>
+          <button class="pill-btn" id="btnToggleJoyose">Tắt Joyose</button>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">📶</div>
+          <div class="item-text"><b>Ẩn VoLTE / VoWiFi hệ thống</b><small>Áp dụng icon_blacklist cho toàn máy</small></div>
+          <button class="pill-btn" id="btnHideVolteSys">Áp dụng</button>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">👆</div>
+          <div class="item-text"><b>Hiển thị chạm màn hình</b><small>Hiện chấm trắng tại vị trí chạm ngón tay</small></div>
+          <label class="switch"><input type="checkbox" id="sysShowTaps" /><span class="slider"></span></label>
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">📱</div><span>Chiều rộng nhỏ nhất (DPI / dp)</span><b class="val" id="dpCurrentVal">407 dp</b></div>
+          <div class="inline-row">
+            <input type="number" class="text-input" id="dpInput" placeholder="407" />
+            <button class="pill-btn accent-btn" id="btnApplyDp">Đặt DP</button>
+            <button class="pill-btn" id="btnResetDp">Mặc định</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="group-title">Menu nguồn nâng cao &amp; Khôi phục</div>
+      <div class="group-card">
+        <div class="power-grid">
+          <button class="pwr-btn" id="btnPwrSysUI">↻ Khởi động lại SystemUI</button>
+          <button class="pwr-btn" id="btnPwrReboot">⟳ Khởi động lại máy</button>
+          <button class="pwr-btn" id="btnPwrRecovery">⚙ Vào Recovery</button>
+          <button class="pwr-btn" id="btnPwrFastboot">⚡ Vào Fastboot</button>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm danger-ic">↺</div>
+          <div class="item-text"><b>Khôi phục cài đặt mặc định</b><small>Đưa toàn bộ thanh trạng thái về cấu hình chuẩn ban đầu</small></div>
+          <button class="pill-btn danger-btn" id="btnResetAll">Đặt lại</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Hộp thoại chọn màu ARGB -->
+  <div id="colorModal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <b id="colorModalTitle">Chọn màu sắc</b>
+        <button class="close-x" id="btnColorClose">✕</button>
+      </div>
+      <div class="color-preview-row">
+        <div id="cpPreview" class="cp-preview"></div>
+        <input type="text" id="cpHex" class="text-input" value="#FF2196F3" />
+      </div>
+      <div class="argb-sliders">
+        <label><span>A</span><input type="range" id="cpA" min="0" max="255" /><b id="cpAv">255</b></label>
+        <label><span>R</span><input type="range" id="cpR" min="0" max="255" /><b id="cpRv">33</b></label>
+        <label><span>G</span><input type="range" id="cpG" min="0" max="255" /><b id="cpGv">150</b></label>
+        <label><span>B</span><input type="range" id="cpB" min="0" max="255" /><b id="cpBv">243</b></label>
+      </div>
+      <div class="swatch-grid" id="cpSwatches"></div>
+      <div class="modal-actions">
+        <button class="modal-btn sec" id="btnColorAuto">Tự động (Theo nền)</button>
+        <button class="modal-btn pri" id="btnColorApply">✓ Áp dụng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hộp thoại chuyển nhanh vùng / đổi thứ tự -->
+  <div id="tileModal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <b id="tileModalTitle">Di chuyển mục</b>
+        <button class="close-x" id="btnTileClose">✕</button>
+      </div>
+      <div class="zone-pick-grid">
+        <button class="modal-btn sec" data-move="topLeft">Trái - Hàng 1</button>
+        <button class="modal-btn sec" data-move="topRight">Phải - Hàng 1</button>
+        <button class="modal-btn sec" data-move="bottomLeft">Trái - Hàng 2</button>
+        <button class="modal-btn sec" data-move="bottomRight">Phải - Hàng 2</button>
+        <button class="modal-btn sec" data-move="center">Ở giữa</button>
+        <button class="modal-btn danger-btn" data-move="hidden">Ẩn đi</button>
+      </div>
+      <div class="modal-actions">
+        <button class="modal-btn sec" id="btnShiftLeft">◀ Đẩy sang trái</button>
+        <button class="modal-btn sec" id="btnShiftRight">Đẩy sang phải ▶</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>
