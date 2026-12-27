@@ -339,6 +339,9 @@ public class StatusBarWidgets {
         lastTempSig = "";
         lastPowerSig = "";
         updateClockAndDate(false);
+        if (lastTelemetrySnap != null) {
+            applyTelemetrySnapshot(lastTelemetrySnap);
+        }
         if (running && !paused) {
             scheduleNextClockTick();
             mainHandler.removeCallbacks(netTick);

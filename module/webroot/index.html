@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
-  <link rel="stylesheet" href="style.css?v=291" />
+  <link rel="stylesheet" href="style.css?v=300" />
 </head>
 <body>
   <!-- Thanh tiêu đề cố định -->
@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">2.9.1</span>
+        <span class="ver-pill">3.0.0</span>
       </div>
     </div>
     <div class="top-actions">
@@ -39,6 +39,17 @@
       <div id="pvBatBar" class="pv-bat-bar"></div>
       <div id="pvContent" class="pv-content"></div>
     </div>
+    <!-- Bộ chuyển đổi hồ sơ chỉnh sửa độc lập: 2 Dòng ↔ 3 Dòng -->
+    <div class="profile-switcher" id="profileSwitcher">
+      <button class="pf-tab active" data-profile="2row" id="pfTab2">⊞ Chỉnh 2 dòng</button>
+      <button class="pf-tab pf3" data-profile="3row" id="pfTab3">🏝 Chỉnh 3 dòng (Độc lập)</button>
+    </div>
+    <div class="pf3-strip hidden" id="pf3Strip">
+      <span class="pf3-dot">●</span>
+      <span class="pf3-label">Đang chỉnh <b>Hồ sơ 3 dòng riêng</b> — không ảnh hưởng 2 dòng</span>
+      <button class="pf3-btn" id="btnPf3PreviewDev" title="Ép hiện 3 dòng trực tiếp trên thanh trạng thái thật để vừa chỉnh vừa xem">▶ Thử máy</button>
+      <button class="pf3-btn" id="btnPf3Copy2" title="Sao chép toàn bộ cài đặt hiện tại từ 2 dòng sang 3 dòng">📋 2→3</button>
+    </div>
   </section>
 
   <main class="page-wrap">
@@ -56,8 +67,8 @@
         </label>
       </div>
 
-      <!-- Bảng kéo thả 4 góc + Giữa + Khay ẩn -->
-      <div class="board-card">
+      <!-- Bảng kéo thả 4 góc + Giữa + Khay ẩn (2 dòng) / 6 ô (3 dòng) -->
+      <div class="board-card" id="homeBoard2Card">
         <div class="board-headers">
           <span>Bên trái</span>
           <span>Bên phải</span>
@@ -84,6 +95,7 @@
           <div class="drop-zone tray-zone" data-zone="hidden" id="zone_hidden"></div>
         </div>
       </div>
+      <div id="homeBoard3Slot" class="hidden"></div>
 
       <!-- Công tắc bật 2 hàng & đồng bộ màn khoá -->
       <div class="menu-card">
@@ -386,6 +398,25 @@
       <div class="group-title">Chế độ tự thu gọn 3 dòng &amp; Nhận diện Đảo</div>
       <div class="group-card">
         <div class="row-item">
+          <div class="item-icon sm">⚡</div>
+          <div class="item-text">
+            <b>Tách cấu hình 3 dòng hoàn toàn độc lập với 2 dòng</b>
+            <small>Bật: Đồng hồ, Ngày, Pin, Thanh pin, Sóng, 5G, Wi-Fi, Tốc độ mạng, Nhiệt độ, mA/W, Thời tiết, Thông báo, Icon trạng thái &amp; Nền đều lưu RIÊNG cho 3 dòng</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="island.independentConfig" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">📋</div>
+          <div class="item-text">
+            <b>Quản lý nhanh hồ sơ 3 dòng</b>
+            <small>Chọn tab "🏝 Chỉnh 3 dòng (Độc lập)" ngay dưới khung xem trước để tuỳ chỉnh mọi mục riêng cho 3 dòng</small>
+          </div>
+          <div class="preset-row" style="margin-top:0;">
+            <button class="pill-btn" id="btnCopy2To3">📋 Chép từ 2 dòng</button>
+            <button class="pill-btn danger-btn" id="btnReset3Profile">↺ Mặc định</button>
+          </div>
+        </div>
+        <div class="row-item">
           <div class="item-icon sm">🏝</div>
           <div class="item-text">
             <b>Chế độ bố cục 3 dòng</b>
@@ -437,7 +468,7 @@
           <div class="item-icon sm">1L</div>
           <div class="item-text">
             <b>Ép widget 2 dòng nhỏ về 1 dòng gọn</b>
-            <small>Tự gộp Tốc độ mạng, Nhiệt Pin/CPU, mA/W thành 1 dòng sắc nét khi ở chế độ 3 hàng tránh chồng chữ</small>
+            <small>Tự gộp Tốc độ mạng, Nhiệt Pin/CPU, mA/W thành 1 dòng khi ở 3 hàng (tắt để dùng đúng số dòng riêng đã chỉnh trong hồ sơ 3 dòng)</small>
           </div>
           <label class="switch"><input type="checkbox" data-path="island.compactSingleLine" /><span class="slider"></span></label>
         </div>
@@ -466,7 +497,8 @@
 
       <!-- Bảng kéo thả 6 ô RIÊNG cho bố cục 3 dòng -->
       <div class="group-title">Bố cục 3 dòng riêng (Kéo thả 6 ô hoặc chạm để xếp)</div>
-      <div class="board-card">
+      <div id="islandBoard3Slot">
+      <div class="board-card" id="board3Card">
         <div class="board-headers">
           <span>Bên trái (3 hàng)</span>
           <span class="island-pill-tag">🏝 ĐẢO</span>
@@ -504,6 +536,7 @@
           <button class="pill-btn" id="btnIslandPresetMinimal">🧹 Siêu gọn</button>
         </div>
       </div>
+      </div>
 
       <!-- Tinh chỉnh kích thước & khoảng cách riêng cho 3 dòng -->
       <div class="group-title">Kích thước, Tỉ lệ &amp; Khoảng cách riêng 3 dòng</div>
@@ -523,6 +556,14 @@
         <div class="slider-row">
           <div class="slider-top"><div class="item-icon sm">⊥</div><span>Lề từ mép dưới (3 dòng)</span><b class="val" data-val="island.marginBottom">1</b></div>
           <input type="range" min="0" max="24" step="1" data-path="island.marginBottom" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↔</div><span>Lề trái / phải chung (3 dòng)</span><b class="val" data-val="island.marginHoriz">0</b></div>
+          <input type="range" min="0" max="40" step="1" data-path="island.marginHoriz" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">◧</div><span>Tỉ lệ chiều rộng Bên trái / Bên phải (3 dòng, %)</span><b class="val" data-val="island.leftRatio">50</b></div>
+          <input type="range" min="25" max="75" step="1" data-path="island.leftRatio" />
         </div>
         <div class="slider-row">
           <div class="slider-top"><div class="item-icon sm">↕</div><span>Khoảng cách giữa 3 hàng (âm = kéo sát)</span><b class="val" data-val="island.rowGap">-2</b></div>
@@ -1133,6 +1174,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=291"></script>
+  <script src="app.js?v=300"></script>
 </body>
 </html>

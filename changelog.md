@@ -1,5 +1,17 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v3.0.0 (2026-12-28)
+### Chế độ 3 dòng ĐỘC LẬP HOÀN TOÀN 100% mọi cài đặt với chế độ 2 dòng
+- **Kiến trúc hồ sơ kép (`island.profile3` + `island.independentConfig`)**:
+  - Mọi thành phần đều có thể tuỳ biến **riêng biệt hoàn toàn** giữa chế độ 2 dòng bình thường và chế độ 3 dòng (Dynamic Island): **Đồng hồ** (cỡ chữ, màu, kiểu chữ, hiện giây, nhấp nháy `:`, hiệu ứng đổi số, dịch dọc), **Ngày tháng** (định dạng riêng vd `dd/MM`, cỡ chữ, màu, font), **Sóng kép & 5G / Wi-Fi** (kiểu cột sóng, tỉ lệ, màu SIM1/SIM2, chữ 5G, dBm), **Pin & Thanh năng lượng** (kiểu pin gốc/vuông/viên thuốc/tròn/chỉ số %, màu theo %, thanh pin trên/dưới), **Tốc độ mạng** (1/2 dòng, cỡ chữ, màu ▲▼), **Nhiệt độ Pin/CPU & Dòng mA/W** (nhãn chữ, đơn vị, 1/2 dòng, màu, cỡ chữ), **Thời tiết & Hiệu ứng thời tiết**, **Biểu tượng thông báo** (màu gốc, kích thước, đảo thứ tự), **Biểu tượng trạng thái** (kích thước, khoảng cách, màu, ẩn từng icon riêng), **Nền viên thuốc** và **Lề chung / Tỉ lệ trái-phải riêng của 3 dòng**.
+  - Tự động chuyển mượt toàn bộ hồ sơ 2 dòng ↔ 3 dòng tức thì khi Đảo linh động mở/đóng (0 yêu cầu mạng lại, 0 giật khung hình).
+  - Nâng cấp từ v2.9.x tự động kế thừa cấu hình 2 dòng hiện có làm điểm xuất phát cho hồ sơ 3 dòng, không làm mất cài đặt cũ.
+- **Thanh chuyển hồ sơ cố định trên mọi trang WebUI (`⊞ Chỉnh 2 dòng` ↔ `🏝 Chỉnh 3 dòng (Độc lập)`)**:
+  - Chuyển sang tab **`🏝 Chỉnh 3 dòng (Độc lập)`** sẽ lập tức chuyển khung xem trước 1:1 sang Đảo 3 dòng, đổi bảng kéo thả Trang chính sang 6 ô 3 dòng, và toàn bộ 11 mục tuỳ biến (*Đồng hồ, Pin, Sóng, Mạng, Nhiệt độ, Thông báo, Icon trạng thái...*) tự động lưu riêng vào hồ sơ 3 dòng (đổi màu nhấn xanh dương để nhận diện tức thì).
+  - Tích hợp sẵn nút **`▶ Thử máy`** (ép hiện 3 dòng ngay trên thanh trạng thái thật khi đang chỉnh) và **`📋 2→3`** (chép nhanh toàn bộ cài đặt 2 dòng sang 3 dòng) ngay trên thanh cố định.
+
+---
+
 ## v2.9.1 (2026-12-28)
 ### Bật / tắt chống HyperOS tự ẩn icon khi hiện Đảo linh động (Dynamic Island)
 - **Thêm tuỳ chọn `Chống hệ thống tự ẩn icon khi hiện Đảo` (`island.keepIcons`, mặc định BẬT)** ngay trong mục *Đảo linh động (Dynamic Island)* (nạp nóng tức thì `0ms`, có mô phỏng trực tiếp trên khung xem trước 1:1):

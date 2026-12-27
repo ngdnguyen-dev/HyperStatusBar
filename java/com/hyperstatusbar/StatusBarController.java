@@ -241,7 +241,7 @@ public class StatusBarController {
                     syncAdaptiveTint();
                     checkDynamicIslandState(true);
                     syncBatteryIslandVisibility();
-                    if (stockBatteryMirrorView != null && "default".equals(cfg.batteryIconStyle)) {
+                    if (stockBatteryMirrorView != null && "default".equals(activeCfg().batteryIconStyle)) {
                         syncStockBatterySource();
                         if (stockBatteryMirrorView.refreshIfChanged()) {
                             invalidateKeyguardMirror();
@@ -927,9 +927,10 @@ public class StatusBarController {
                 hyperRoot.setVisibility(targetVis);
             }
         }
+        Config ac = activeCfg();
         if (weatherAnimView != null) {
             int targetVis;
-            if (!cfg.weatherAnimEnabled) {
+            if (!ac.weatherAnimEnabled) {
                 targetVis = View.GONE;
             } else if (locked) {
                 targetVis = mirrorActive ? View.INVISIBLE : View.GONE;
@@ -941,7 +942,7 @@ public class StatusBarController {
             }
         }
         if (batteryBarView != null) {
-            boolean showBar = cfg.batteryBarEnabled && (!locked || cfg.batteryBarLockscreen);
+            boolean showBar = ac.batteryBarEnabled && (!locked || ac.batteryBarLockscreen);
             int targetVis;
             if (!showBar) {
                 targetVis = View.GONE;
@@ -1230,6 +1231,34 @@ public class StatusBarController {
         }
     }
 
+    /** Returns the active widget profile: independent 3-row config when in 3-row mode, otherwise 2-row base config. */
+    private Config activeCfg() {
+        if (currentLayoutIsThreeRow && cfg.islandIndependentConfig && cfg.threeRowConfig != null) {
+            return cfg.threeRowConfig;
+        }
+        return cfg;
+    }
+
+    private void applyActiveProfileToWidgets(Config ac) {
+        if (stockPrivacyArea != null) {
+            stockPrivacyArea.setVisibility(ac.hidePrivacyDots ? View.GONE : View.VISIBLE);
+        }
+        if (widgets != null) {
+            widgets.applyConfig(ac);
+            widgets.setThreeRowCompact(currentLayoutIsThreeRow && cfg.islandCompactSingleLine);
+        }
+        if (dualSignalView != null) dualSignalView.applyConfig(ac);
+        if (customWifiView != null) customWifiView.applyConfig(ac);
+        if (customBatteryView != null) {
+            customBatteryView.applyConfig(ac);
+            customBatteryView.updateBattery(batteryLevel, batteryCharging);
+        }
+        if (stockBatteryMirrorView != null) {
+            syncStockBatterySource();
+            stockBatteryMirrorView.applyConfig(ac);
+        }
+    }
+
     private boolean shouldUseThreeRowLayout() {
         if (!cfg.enabled) return false;
         if (previewIslandForced) return true;
@@ -1273,18 +1302,26 @@ public class StatusBarController {
 
         if (modeChanged) {
             Log.i(TAG, "Island state transition -> showing=" + islandCurrentlyShowing
-                + " threeRow=" + want3Row + " keepIcons=" + cfg.islandKeepIcons
+                + " threeRow=" + want3Row + " indep3=" + cfg.islandIndependentConfig
+                + " keepIcons=" + cfg.islandKeepIcons
                 + " bounds=[" + detectedIslandLeftPx + "," + detectedIslandRightPx + "]");
             ViewGroup host = statusBarIconsFrame != null ? statusBarIconsFrame : statusBarRoot;
             if (host != null) {
-                if (widgets != null) widgets.setThreeRowCompact(want3Row && cfg.islandCompactSingleLine);
+                currentLayoutIsThreeRow = want3Row;
+                Config ac = activeCfg();
+                applyActiveProfileToWidgets(ac);
+                attachWeatherAnim(host);
                 buildOrUpdateOverlay(host);
+                attachBatteryBar(host);
                 syncStatusBarHeight();
                 lastStatusIconsSignature = "";
+                lastNotifStyleSig = "";
                 syncNotifIslandBehavior();
                 syncBatteryIslandVisibility();
                 syncFilteredStatusIcons();
+                styleNotifArea();
                 syncAutoCollapse(false);
+                syncKeyguardVisibility();
                 if (cfg.islandAnimEnabled && hyperRoot != null) {
                     hyperRoot.animate().cancel();
                     hyperRoot.setAlpha(0.35f);
@@ -1599,7 +1636,8 @@ public class StatusBarController {
             if (w <= 0 || h <= 0) return;
 
             // Layer 1: Weather animation background (if enabled)
-            if (weatherAnimView != null && cfg.weatherAnimEnabled) {
+            Config ac = activeCfg();
+            if (weatherAnimView != null && ac.weatherAnimEnabled) {
                 if (weatherAnimView.getWidth() != w || weatherAnimView.getHeight() != h) {
                     weatherAnimView.measure(
                         MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
@@ -1614,7 +1652,7 @@ public class StatusBarController {
                 }
             }
 
-            // Layer 2: Exact 2-row HyperStatusBar layout
+            // Layer 2: Exact 2-row / 3-row HyperStatusBar layout
             if (hyperRoot != null) {
                 if (hyperRoot.getWidth() != w || hyperRoot.getHeight() != h || hyperRoot.isLayoutRequested()) {
                     hyperRoot.measure(
@@ -1631,7 +1669,7 @@ public class StatusBarController {
             }
 
             // Layer 3: Battery energy bar (respects batteryBarLockscreen setting)
-            if (batteryBarView != null && cfg.batteryBarEnabled && cfg.batteryBarLockscreen) {
+            if (batteryBarView != null && ac.batteryBarEnabled && ac.batteryBarLockscreen) {
                 if (batteryBarView.getWidth() != w || batteryBarView.getHeight() <= 0) {
                     batteryBarView.measure(
                         MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
@@ -1641,7 +1679,7 @@ public class StatusBarController {
                 }
                 if (batteryBarView.getWidth() > 0 && batteryBarView.getHeight() > 0) {
                     canvas.save();
-                    if ("bottom".equals(cfg.batteryBarStyle)) {
+                    if ("bottom".equals(ac.batteryBarStyle)) {
                         canvas.translate(0f, h - batteryBarView.getHeight());
                     }
                     batteryBarView.draw(canvas);
@@ -1734,13 +1772,9 @@ public class StatusBarController {
         if (statusBarRoot == null) return;
         ViewGroup host = statusBarIconsFrame != null ? statusBarIconsFrame : statusBarRoot;
 
-        // Privacy dots visibility
-        if (stockPrivacyArea != null) {
-            stockPrivacyArea.setVisibility(cfg.hidePrivacyDots ? View.GONE : View.VISIBLE);
-        }
-
         // Disabled -> cleanly restore stock
         if (!cfg.enabled) {
+            if (stockPrivacyArea != null) stockPrivacyArea.setVisibility(View.VISIBLE);
             restoreStockLayout();
             return;
         }
@@ -1748,7 +1782,7 @@ public class StatusBarController {
         // Remove hidden HyperOS rounded-corner / cutout horizontal paddings so 0 truly means flush 0px!
         enforceZeroHostEdgePadding();
 
-        // Refresh live Dynamic Island detection before building overlay
+        // Refresh live Dynamic Island detection before selecting active 2-row vs 3-row profile
         int screenW = statusBarRoot.getWidth() > 0
             ? statusBarRoot.getWidth()
             : app.getResources().getDisplayMetrics().widthPixels;
@@ -1760,24 +1794,16 @@ public class StatusBarController {
             detectedIslandLeftPx = -1;
             detectedIslandRightPx = -1;
         }
-        boolean want3Row = shouldUseThreeRowLayout();
+        currentLayoutIsThreeRow = shouldUseThreeRowLayout();
+        Config ac = activeCfg();
 
         // Hide stock status_bar_contents INVISIBLE + alpha=0 (keeps HyperOS controllers happy with zero ghost flash!)
         enforceStockContentsHidden();
 
-        // Apply all custom widget configs
-        widgets.applyConfig(cfg);
-        widgets.setThreeRowCompact(want3Row && cfg.islandCompactSingleLine);
+        // Apply active profile (2-row or completely independent 3-row) to all widgets
+        applyActiveProfileToWidgets(ac);
         if (weatherSyncManager != null) weatherSyncManager.applyConfig(cfg);
-        dualSignalView.applyConfig(cfg);
-        customWifiView.applyConfig(cfg);
         customWifiView.pollWifiAsync();
-        customBatteryView.applyConfig(cfg);
-        customBatteryView.updateBattery(batteryLevel, batteryCharging);
-        if (stockBatteryMirrorView != null) {
-            syncStockBatterySource();
-            stockBatteryMirrorView.applyConfig(cfg);
-        }
 
         // Layer 1: Animated weather background overlay
         attachWeatherAnim(host);
@@ -1813,23 +1839,24 @@ public class StatusBarController {
                 ViewGroup.LayoutParams.MATCH_PARENT
             ));
         }
-        weatherAnimView.applyConfig(cfg);
+        weatherAnimView.applyConfig(activeCfg());
     }
 
     private void attachBatteryBar(ViewGroup host) {
+        Config ac = activeCfg();
         View existing = host.findViewWithTag(BATBAR_TAG);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        lp.gravity = "bottom".equals(cfg.batteryBarStyle) ? Gravity.BOTTOM : Gravity.TOP;
+        lp.gravity = "bottom".equals(ac.batteryBarStyle) ? Gravity.BOTTOM : Gravity.TOP;
         if (existing == null) {
             batteryBarView.setTag(BATBAR_TAG);
             host.addView(batteryBarView, lp);
         } else {
             batteryBarView.setLayoutParams(lp);
         }
-        batteryBarView.applyConfig(cfg);
+        batteryBarView.applyConfig(ac);
         batteryBarView.updateBattery(batteryLevel, batteryCharging);
         batteryBarView.bringToFront();
     }
@@ -1860,11 +1887,12 @@ public class StatusBarController {
             left3Boxes[i] = null; right3Boxes[i] = null;
         }
 
+        Config ac = activeCfg();
         int topM = want3Row ? cfg.islandMarginTop : cfg.marginTop;
         int botM = want3Row ? cfg.islandMarginBottom : cfg.marginBottom;
-        int padTop = dpInt(topM * 0.5f) + (cfg.batteryBarEnabled && !"bottom".equals(cfg.batteryBarStyle) ? dpInt(cfg.batteryBarThickness + 0.5f) : 0);
-        int padBot = dpInt(botM * 0.5f) + (cfg.batteryBarEnabled && "bottom".equals(cfg.batteryBarStyle) ? dpInt(cfg.batteryBarThickness + 0.5f) : 0);
-        int baseH = dpInt(cfg.marginHoriz * 0.5f);
+        int padTop = dpInt(topM * 0.5f) + (ac.batteryBarEnabled && !"bottom".equals(ac.batteryBarStyle) ? dpInt(ac.batteryBarThickness + 0.5f) : 0);
+        int padBot = dpInt(botM * 0.5f) + (ac.batteryBarEnabled && "bottom".equals(ac.batteryBarStyle) ? dpInt(ac.batteryBarThickness + 0.5f) : 0);
+        int baseH = dpInt((want3Row ? cfg.islandMarginHoriz : cfg.marginHoriz) * 0.5f);
         hyperRoot.setPaddingRelative(baseH, padTop, baseH, padBot);
         hyperRoot.removeAllViews();
 
@@ -2180,12 +2208,12 @@ public class StatusBarController {
         int screenW = statusBarRoot != null && statusBarRoot.getWidth() > 0
             ? statusBarRoot.getWidth()
             : app.getResources().getDisplayMetrics().widthPixels;
-        int baseH = dpInt(cfg.marginHoriz * 0.5f);
+        int baseH = dpInt(cfg.islandMarginHoriz * 0.5f);
         int availW = Math.max(dpInt(120f), screenW - baseH * 2);
 
         int midPx;
-        float leftWeight = cfg.leftRatio;
-        float rightWeight = 100f - cfg.leftRatio;
+        float leftWeight = cfg.islandLeftRatio;
+        float rightWeight = 100f - cfg.islandLeftRatio;
         boolean useExactPx = false;
         int exactLeftPx = 0;
         int exactRightPx = 0;
@@ -2337,6 +2365,7 @@ public class StatusBarController {
 
     private boolean isSlotVisuallyActive(String slot) {
         if (slot == null) return false;
+        Config ac = activeCfg();
         switch (slot) {
             case "notifications":
                 return hasActiveNotifications();
@@ -2348,30 +2377,30 @@ public class StatusBarController {
                 return customWifiView != null && customWifiView.getVisibility() == View.VISIBLE;
             case "netspeed":
                 return widgets != null
-                    && !"none".equals(cfg.netspeedStyle) && !"default".equals(cfg.netspeedStyle)
+                    && !"none".equals(ac.netspeedStyle) && !"default".equals(ac.netspeedStyle)
                     && widgets.netSpeedView.getVisibility() == View.VISIBLE
                     && !isBlankText(widgets.netSpeedView);
             case "temp_info":
             case "device_info":
-                return cfg.tempInfoShow && widgets != null
+                return ac.tempInfoShow && widgets != null
                     && widgets.tempInfoView.getVisibility() == View.VISIBLE
                     && !isBlankText(widgets.tempInfoView);
             case "power_info":
-                return cfg.powerInfoShow && widgets != null
+                return ac.powerInfoShow && widgets != null
                     && widgets.powerInfoView.getVisibility() == View.VISIBLE
                     && !isBlankText(widgets.powerInfoView);
             case "weather":
-                return cfg.weatherShow && widgets != null
+                return ac.weatherShow && widgets != null
                     && widgets.weatherView.getVisibility() == View.VISIBLE
                     && !isBlankText(widgets.weatherView);
             case "clock":
-                return cfg.clockShow && (currentLayoutIsThreeRow || !(cfg.dualRowEnabled && cfg.clockSpan2Rows));
+                return ac.clockShow && (currentLayoutIsThreeRow || !(cfg.dualRowEnabled && cfg.clockSpan2Rows));
             case "date":
-                return cfg.dateShow;
+                return ac.dateShow;
             case "mobile":
                 return true;
             case "battery":
-                return cfg.batteryShowIcon && !isBatteryHiddenByIsland();
+                return ac.batteryShowIcon && !isBatteryHiddenByIsland();
             default:
                 return false;
         }
@@ -2699,44 +2728,46 @@ public class StatusBarController {
     }
 
     private int getExtraSlotStartDp(String slot) {
+        Config ac = activeCfg();
         switch (slot) {
-            case "mobile": return cfg.signalSpacing;
-            case "wifi": return cfg.wifiSpacing;
-            case "battery": return cfg.batteryIconSpacing;
+            case "mobile": return ac.signalSpacing;
+            case "wifi": return ac.wifiSpacing;
+            case "battery": return ac.batteryIconSpacing;
             case "temp_info":
-            case "device_info": return cfg.tempInfoSpacing;
-            case "power_info": return cfg.powerInfoSpacing;
-            case "netspeed": return cfg.netspeedSpacing;
-            case "clock": return cfg.clockSpacing;
-            case "date": return cfg.dateSpacing;
-            case "weather": return cfg.weatherSpacing;
-            case "notifications": return cfg.notifSpacing;
+            case "device_info": return ac.tempInfoSpacing;
+            case "power_info": return ac.powerInfoSpacing;
+            case "netspeed": return ac.netspeedSpacing;
+            case "clock": return ac.clockSpacing;
+            case "date": return ac.dateSpacing;
+            case "weather": return ac.weatherSpacing;
+            case "notifications": return ac.notifSpacing;
             default: return 0;
         }
     }
 
     private View resolveSlotView(String slot) {
+        Config ac = activeCfg();
         switch (slot) {
             case "clock":
-                return cfg.clockShow ? widgets.clockView : null;
+                return ac.clockShow ? widgets.clockView : null;
             case "date":
-                return cfg.dateShow ? widgets.dateView : null;
+                return ac.dateShow ? widgets.dateView : null;
             case "weather":
-                return cfg.weatherShow ? widgets.weatherView : null;
+                return ac.weatherShow ? widgets.weatherView : null;
             case "netspeed":
-                return ("none".equals(cfg.netspeedStyle) || "default".equals(cfg.netspeedStyle)) ? null : widgets.netSpeedView;
+                return ("none".equals(ac.netspeedStyle) || "default".equals(ac.netspeedStyle)) ? null : widgets.netSpeedView;
             case "temp_info":
             case "device_info":
-                return cfg.tempInfoShow ? widgets.tempInfoView : null;
+                return ac.tempInfoShow ? widgets.tempInfoView : null;
             case "power_info":
-                return cfg.powerInfoShow ? widgets.powerInfoView : null;
+                return ac.powerInfoShow ? widgets.powerInfoView : null;
             case "mobile":
                 return dualSignalView;
             case "wifi":
                 return customWifiView;
             case "battery":
-                if (!cfg.batteryShowIcon) return null;
-                if ("default".equals(cfg.batteryIconStyle) && stockBatteryMirrorView != null && stockBattery != null) {
+                if (!ac.batteryShowIcon) return null;
+                if ("default".equals(ac.batteryIconStyle) && stockBatteryMirrorView != null && stockBattery != null) {
                     return stockBatteryMirrorView;
                 }
                 return customBatteryView;
@@ -2767,14 +2798,15 @@ public class StatusBarController {
      */
     private void syncFilteredStatusIcons() {
         if (filteredStatusIconsBox == null || stockStatusIcons == null) return;
+        Config ac = activeCfg();
 
-        float sc = (cfg.statusIconsSize / 100f) * (cfg.statusIconsScale / 100f);
+        float sc = (ac.statusIconsSize / 100f) * (ac.statusIconsScale / 100f);
         // Stock MIUI vector drawables have ~22% internal transparent margin -> 18.0dp box gives 13.0dp glyph!
         int iconH = dpInt(18.0f * sc);
         int maxW = dpInt(22.5f * sc);
-        int gap = dpInt(cfg.statusIconsSpacing);
-        int tint = cfg.statusIconsColor != 0 ? cfg.statusIconsColor : lastDetectedTint;
-        filteredStatusIconsBox.setTranslationY(dp(cfg.statusIconsOffsetY * 0.5f));
+        int gap = dpInt(ac.statusIconsSpacing);
+        int tint = ac.statusIconsColor != 0 ? ac.statusIconsColor : lastDetectedTint;
+        filteredStatusIconsBox.setTranslationY(dp(ac.statusIconsOffsetY * 0.5f));
 
         List<ImageView> activeSources = new ArrayList<>();
         StringBuilder sig = new StringBuilder();
@@ -2794,14 +2826,14 @@ public class StatusBarController {
             if (slot.equals("mobile") || slot.equals("stacked_mobile") || slot.equals("wifi")
                 || slot.equals("network_speed") || slot.equals("battery")) continue;
 
-            if (cfg.hideVolte && (slot.contains("volte") || slot.contains("hd") || slot.contains("ims"))) continue;
-            if (cfg.hideVowifi && slot.contains("vowifi")) continue;
-            if (cfg.hideAlarm && slot.contains("alarm")) continue;
-            if (cfg.hideBluetooth && slot.contains("bluetooth")) continue;
-            if (cfg.hideNfc && slot.contains("nfc")) continue;
-            if (cfg.hideVpn && slot.contains("vpn")) continue;
-            if (cfg.hideHeadset && (slot.contains("headset") || slot.contains("earphone"))) continue;
-            if (cfg.hideMute && (slot.equals("mute") || slot.equals("volume") || slot.equals("zen"))) continue;
+            if (ac.hideVolte && (slot.contains("volte") || slot.contains("hd") || slot.contains("ims"))) continue;
+            if (ac.hideVowifi && slot.contains("vowifi")) continue;
+            if (ac.hideAlarm && slot.contains("alarm")) continue;
+            if (ac.hideBluetooth && slot.contains("bluetooth")) continue;
+            if (ac.hideNfc && slot.contains("nfc")) continue;
+            if (ac.hideVpn && slot.contains("vpn")) continue;
+            if (ac.hideHeadset && (slot.contains("headset") || slot.contains("earphone"))) continue;
+            if (ac.hideMute && (slot.equals("mute") || slot.equals("volume") || slot.equals("zen"))) continue;
 
             if (!isStatusIconActiveForStatusBar(child, slot)) continue;
 
@@ -3070,13 +3102,14 @@ public class StatusBarController {
     }
 
     private void syncBatteryIslandVisibility() {
+        Config ac = activeCfg();
         boolean hideBat = isBatteryHiddenByIsland();
         boolean changed = false;
         if (stockBatteryMirrorView != null) {
             changed |= stockBatteryMirrorView.setHiddenByIsland(hideBat);
         }
         if (customBatteryView != null) {
-            int want = (cfg.batteryShowIcon && !hideBat) ? View.VISIBLE : View.GONE;
+            int want = (ac.batteryShowIcon && !hideBat) ? View.VISIBLE : View.GONE;
             if (customBatteryView.getVisibility() != want) {
                 customBatteryView.setVisibility(want);
                 changed = true;
@@ -3089,24 +3122,25 @@ public class StatusBarController {
 
     private void styleNotifArea() {
         if (stockNotifArea == null) return;
+        Config ac = activeCfg();
         int childCount = (stockNotifArea instanceof ViewGroup) ? ((ViewGroup) stockNotifArea).getChildCount() : 0;
         if (stockNotifArea instanceof ViewGroup && childCount > 0) {
             View inner = ((ViewGroup) stockNotifArea).getChildAt(0);
             if (inner instanceof ViewGroup) childCount = ((ViewGroup) inner).getChildCount();
         }
-        String sig = cfg.notifSize + "|" + cfg.notifScale + "|" + cfg.notifOffsetY
-            + "|" + cfg.notifColored + "|" + cfg.notifColor + "|" + cfg.notifReverseOrder + "|" + childCount;
+        String sig = ac.notifSize + "|" + ac.notifScale + "|" + ac.notifOffsetY
+            + "|" + ac.notifColored + "|" + ac.notifColor + "|" + ac.notifReverseOrder + "|" + childCount;
         if (sig.equals(lastNotifStyleSig)) return;
         lastNotifStyleSig = sig;
 
-        float sc = (cfg.notifSize / 100f) * (cfg.notifScale / 100f);
+        float sc = (ac.notifSize / 100f) * (ac.notifScale / 100f);
         stockNotifArea.setScaleX(sc);
         stockNotifArea.setScaleY(sc);
         stockNotifArea.setPivotX(0f);
-        stockNotifArea.setTranslationY(dp(cfg.notifOffsetY * 0.5f));
-        stockNotifArea.setLayoutDirection(cfg.notifReverseOrder ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        if (cfg.notifColor != 0 && !cfg.notifColored) {
-            tintRecursive(stockNotifArea, cfg.notifColor);
+        stockNotifArea.setTranslationY(dp(ac.notifOffsetY * 0.5f));
+        stockNotifArea.setLayoutDirection(ac.notifReverseOrder ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        if (ac.notifColor != 0 && !ac.notifColored) {
+            tintRecursive(stockNotifArea, ac.notifColor);
         } else {
             clearTintRecursive(stockNotifArea);
         }
@@ -3138,10 +3172,11 @@ public class StatusBarController {
 
     private void applyIconBackground(LinearLayout box) {
         if (box == null) return;
-        if (cfg.iconBgEnabled && box.getChildCount() > 0) {
+        Config ac = activeCfg();
+        if (ac.iconBgEnabled && box.getChildCount() > 0) {
             GradientDrawable gd = new GradientDrawable();
-            gd.setColor(cfg.iconBgColor);
-            gd.setCornerRadius(dp(cfg.iconBgCornerRadius));
+            gd.setColor(ac.iconBgColor);
+            gd.setCornerRadius(dp(ac.iconBgCornerRadius));
             box.setBackground(gd);
             box.setPaddingRelative(dpInt(4), dpInt(1), dpInt(4), dpInt(1));
         } else {

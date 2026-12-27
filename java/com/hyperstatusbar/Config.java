@@ -6,6 +6,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Iterator;
 import java.util.List;
 
 public class Config {
@@ -249,8 +250,11 @@ public class Config {
     public boolean islandAutoCollapseEmpty = true;
     public boolean islandAnimEnabled = true;
     public boolean islandKeepIcons = true;
+    public boolean islandIndependentConfig = true;
     public int islandMarginTop = 1;
     public int islandMarginBottom = 1;
+    public int islandMarginHoriz = 0;
+    public int islandLeftRatio = 50;
     public int islandRowGap = -2; // -16..16
     public int islandSlotGap = 1; // 0..12 dp
     public int islandRow1MarginLeft = 16;
@@ -269,11 +273,36 @@ public class Config {
     public List<String> islandRow2Right = new ArrayList<>(Arrays.asList("temp_info", "power_info"));
     public List<String> islandRow3Right = new ArrayList<>(Arrays.asList("netspeed", "status_icons"));
 
+    // Completely independent resolved Config for 3-row mode (merged from root + island.profile3)
+    public Config threeRowConfig = null;
+
+    private static final String[] PROFILE3_SECTIONS = {
+        "signal", "battery", "clock", "date", "netspeed", "weather",
+        "tempInfo", "powerInfo", "notifications", "statusIcons", "iconBg"
+    };
+
     public static Config fromJson(String jsonStr) {
-        Config c = new Config();
-        if (jsonStr == null || jsonStr.trim().isEmpty()) return c;
+        if (jsonStr == null || jsonStr.trim().isEmpty()) {
+            Config def = new Config();
+            def.threeRowConfig = def;
+            return def;
+        }
         try {
-            JSONObject root = new JSONObject(jsonStr);
+            return fromJsonObject(new JSONObject(jsonStr), true);
+        } catch (Throwable ignored) {
+            Config def = new Config();
+            def.threeRowConfig = def;
+            return def;
+        }
+    }
+
+    private static Config fromJsonObject(JSONObject root, boolean parseProfile3) {
+        Config c = new Config();
+        if (root == null) {
+            c.threeRowConfig = c;
+            return c;
+        }
+        try {
             c.enabled = root.optBoolean("enabled", c.enabled);
 
             JSONObject dr = root.optJSONObject("dualRow");
@@ -553,8 +582,11 @@ public class Config {
                 c.islandAutoCollapseEmpty = isl.optBoolean("autoCollapseEmpty", c.islandAutoCollapseEmpty);
                 c.islandAnimEnabled = isl.optBoolean("animEnabled", c.islandAnimEnabled);
                 c.islandKeepIcons = isl.optBoolean("keepIcons", c.islandKeepIcons);
+                c.islandIndependentConfig = isl.optBoolean("independentConfig", c.islandIndependentConfig);
                 c.islandMarginTop = clamp(isl.optInt("marginTop", c.islandMarginTop), 0, 24);
                 c.islandMarginBottom = clamp(isl.optInt("marginBottom", c.islandMarginBottom), 0, 24);
+                c.islandMarginHoriz = clamp(isl.optInt("marginHoriz", c.islandMarginHoriz), 0, 60);
+                c.islandLeftRatio = clamp(isl.optInt("leftRatio", c.islandLeftRatio), 25, 75);
                 c.islandRowGap = clamp(isl.optInt("rowGap", c.islandRowGap), -16, 16);
                 c.islandSlotGap = clamp(isl.optInt("slotGap", c.islandSlotGap), 0, 12);
                 c.islandRow1MarginLeft = clamp(isl.optInt("row1MarginLeft", c.islandRow1MarginLeft), 0, 60);
@@ -575,10 +607,53 @@ public class Config {
                     c.islandRow2Right = readStringList(l3.optJSONArray("row2Right"), c.islandRow2Right);
                     c.islandRow3Right = readStringList(l3.optJSONArray("row3Right"), c.islandRow3Right);
                 }
+                if (parseProfile3) {
+                    JSONObject p3 = isl.optJSONObject("profile3");
+                    if (p3 != null) {
+                        JSONObject merged = new JSONObject();
+                        merged.put("enabled", root.optBoolean("enabled", true));
+                        if (root.has("dualRow")) merged.put("dualRow", root.optJSONObject("dualRow"));
+                        if (root.has("layout")) merged.put("layout", root.optJSONObject("layout"));
+                        if (root.has("island")) merged.put("island", isl);
+                        for (String sec : PROFILE3_SECTIONS) {
+                            JSONObject baseSec = root.optJSONObject(sec);
+                            JSONObject overSec = p3.optJSONObject(sec);
+                            if (baseSec != null || overSec != null) {
+                                merged.put(sec, mergeSection(baseSec, overSec));
+                            }
+                        }
+                        c.threeRowConfig = fromJsonObject(merged, false);
+                    }
+                }
             }
         } catch (Throwable ignored) {
         }
+        if (parseProfile3 && c.threeRowConfig == null) {
+            c.threeRowConfig = c;
+        }
         return c;
+    }
+
+    private static JSONObject mergeSection(JSONObject base, JSONObject override) {
+        JSONObject out = new JSONObject();
+        try {
+            if (base != null) {
+                Iterator<String> it = base.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    out.put(k, base.get(k));
+                }
+            }
+            if (override != null) {
+                Iterator<String> it = override.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    out.put(k, override.get(k));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     private static List<String> readStringList(JSONArray arr, List<String> fallback) {

@@ -105,7 +105,8 @@ const DEFAULT_CONFIG = {
     mode: "auto_3row", applySides: "both", autoDetectWidth: true,
     widthPct: 46, extraGap: 3, row3Scale: 82, heightPx: 0,
     compactSingleLine: true, autoCollapseEmpty: true, animEnabled: true, keepIcons: true,
-    marginTop: 1, marginBottom: 1, rowGap: -2, slotGap: 1,
+    independentConfig: true,
+    marginTop: 1, marginBottom: 1, marginHoriz: 0, leftRatio: 50, rowGap: -2, slotGap: 1,
     row1MarginLeft: 16, row1MarginRight: 16,
     row2MarginLeft: 6, row2MarginRight: 6,
     row3MarginLeft: 2, row3MarginRight: 2,
@@ -118,7 +119,8 @@ const DEFAULT_CONFIG = {
       row1Right: ["mobile", "wifi", "battery"],
       row2Right: ["temp_info", "power_info"],
       row3Right: ["netspeed", "status_icons"]
-    }
+    },
+    profile3: {}
   }
 };
 
@@ -131,7 +133,18 @@ const DEFAULT_LAYOUT3 = {
   row3Right: ["netspeed", "status_icons"]
 };
 
+const PROFILE3_SECTIONS = [
+  "signal", "battery", "clock", "date", "netspeed", "weather",
+  "tempInfo", "powerInfo", "notifications", "statusIcons", "iconBg"
+];
+const WEATHER_SYNC_ONLY = new Set([
+  "weather.autoSync", "weather.source", "weather.city",
+  "weather.syncIntervalMin", "weather.lat", "weather.lon", "weather.cachedCity"
+]);
+
 let cfg = structuredClone(DEFAULT_CONFIG);
+let editingProfile = "2row"; // "2row" | "3row"
+let currentPageId = "home";
 let activeColorPath = null;
 let activeTile = null;
 let activeTile3 = null;
@@ -206,6 +219,64 @@ function setPath(obj, p, val) {
     cur = cur[parts[i]];
   }
   cur[parts[parts.length - 1]] = val;
+}
+
+function isProfile3Path(p) {
+  if (!p || WEATHER_SYNC_ONLY.has(p)) return false;
+  const sec = p.split(".")[0];
+  return PROFILE3_SECTIONS.includes(sec);
+}
+
+function effectivePath(p) {
+  if (editingProfile === "3row" && isProfile3Path(p)) {
+    return "island.profile3." + p;
+  }
+  return p;
+}
+
+function ensureProfile3() {
+  if (!cfg.island) cfg.island = structuredClone(DEFAULT_CONFIG.island);
+  if (!cfg.island.profile3 || typeof cfg.island.profile3 !== "object") {
+    cfg.island.profile3 = {};
+  }
+  PROFILE3_SECTIONS.forEach((sec) => {
+    const base = cfg[sec] || DEFAULT_CONFIG[sec] || {};
+    if (!cfg.island.profile3[sec] || typeof cfg.island.profile3[sec] !== "object") {
+      cfg.island.profile3[sec] = structuredClone(base);
+    } else {
+      cfg.island.profile3[sec] = deepMerge(structuredClone(base), cfg.island.profile3[sec]);
+    }
+  });
+}
+
+function copy2RowTo3Row() {
+  if (!cfg.island) cfg.island = structuredClone(DEFAULT_CONFIG.island);
+  cfg.island.profile3 = {};
+  PROFILE3_SECTIONS.forEach((sec) => {
+    cfg.island.profile3[sec] = structuredClone(cfg[sec] || DEFAULT_CONFIG[sec] || {});
+  });
+}
+
+function reset3RowProfile() {
+  if (!cfg.island) cfg.island = structuredClone(DEFAULT_CONFIG.island);
+  cfg.island.profile3 = {};
+  PROFILE3_SECTIONS.forEach((sec) => {
+    cfg.island.profile3[sec] = structuredClone(DEFAULT_CONFIG[sec] || {});
+  });
+}
+
+function getPreviewCfg() {
+  const isl = cfg.island || DEFAULT_CONFIG.island;
+  const islMode = isl.mode || "auto_3row";
+  const want3RowPv = islMode === "always_3row" || (islMode === "auto_3row" && pvIslandOn);
+  if (want3RowPv && isl.independentConfig !== false && isl.profile3) {
+    const merged = { ...cfg };
+    PROFILE3_SECTIONS.forEach((sec) => {
+      merged[sec] = { ...(cfg[sec] || {}), ...(isl.profile3[sec] || {}) };
+    });
+    return merged;
+  }
+  return cfg;
 }
 
 function deepMerge(target, src) {
@@ -295,39 +366,39 @@ function fontStyleCss(font) {
   }
 }
 
-function formatPreviewClock() {
+function formatPreviewClock(c = cfg) {
   const now = new Date();
   let h = now.getHours();
-  if (!cfg.clock.format24h) h = h % 12 || 12;
-  const hStr = cfg.clock.leadingZero ? String(h).padStart(2, "0") : String(h);
+  if (!c.clock.format24h) h = h % 12 || 12;
+  const hStr = c.clock.leadingZero ? String(h).padStart(2, "0") : String(h);
   const mStr = String(now.getMinutes()).padStart(2, "0");
   const sStr = String(now.getSeconds()).padStart(2, "0");
-  const sep = (cfg.clock.blinkingColon && !pvColonOn) ? " " : ":";
-  return hStr + sep + mStr + (cfg.clock.showSeconds ? sep + sStr : "");
+  const sep = (c.clock.blinkingColon && !pvColonOn) ? " " : ":";
+  return hStr + sep + mStr + (c.clock.showSeconds ? sep + sStr : "");
 }
 
-function formatPreviewDate() {
+function formatPreviewDate(c = cfg) {
   const now = new Date();
   const daysShort = ["CN", "Th 2", "Th 3", "Th 4", "Th 5", "Th 6", "Th 7"];
   const daysFull = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
   const d = now.getDate();
   const m = now.getMonth() + 1;
   const y = String(now.getFullYear()).slice(-2);
-  const fmt = (cfg.date.customFormatEnabled && cfg.date.format) ? cfg.date.format : "EEE d MMM";
+  const fmt = (c.date.customFormatEnabled && c.date.format) ? c.date.format : "EEE d MMM";
   if (fmt.includes("EEEE")) return `${daysFull[now.getDay()]} ${d} Thg ${m}`;
   if (fmt.includes("EEE")) return `${daysShort[now.getDay()]} ${d} Thg ${m}`;
   if (fmt.includes("yy")) return `${String(d).padStart(2,"0")}/${String(m).padStart(2,"0")}/${y}`;
   return `${String(d).padStart(2,"0")}/${String(m).padStart(2,"0")}`;
 }
 
-function buildSignalSvg(baseTint) {
-  const sc = (cfg.signal.scale || 100) / 100;
-  const s1Col = argbToCss(cfg.signal.color, baseTint);
-  const s2Col = argbToCss(cfg.signal.sim2Color, s1Col);
-  const typeCol = argbToCss(cfg.signal.typeColor, s1Col);
+function buildSignalSvg(baseTint, c = cfg) {
+  const sc = (c.signal.scale || 100) / 100;
+  const s1Col = argbToCss(c.signal.color, baseTint);
+  const s2Col = argbToCss(c.signal.sim2Color, s1Col);
+  const typeCol = argbToCss(c.signal.typeColor, s1Col);
   const dimCol = pvLightMode ? "rgba(0,0,0,0.22)" : "rgba(255,255,255,0.28)";
-  const st = cfg.signal.style || "ios";
-  const dual = !!cfg.signal.dualRowSignal;
+  const st = c.signal.style || "ios";
+  const dual = !!c.signal.dualRowSignal;
   const w = (st === "ios" ? 18.0 : 19.5) * sc;
   const h = 13.0 * sc;
 
@@ -377,30 +448,30 @@ function buildSignalSvg(baseTint) {
     }
   }
 
-  const tSz = (cfg.signal.typeSize || 11) * sc;
-  const tGap = (cfg.signal.typeGap ?? 2) * sc;
-  const tDy = (cfg.signal.typeOffsetY || 0) * 0.5;
-  const tWeight = cfg.signal.typeBold === false ? 500 : 800;
-  const netHtml = !cfg.signal.hideMobileType
+  const tSz = (c.signal.typeSize || 11) * sc;
+  const tGap = (c.signal.typeGap ?? 2) * sc;
+  const tDy = (c.signal.typeOffsetY || 0) * 0.5;
+  const tWeight = c.signal.typeBold === false ? 500 : 800;
+  const netHtml = !c.signal.hideMobileType
     ? `<span style="font-size:${tSz.toFixed(1)}px;font-weight:${tWeight};color:${typeCol};margin-right:${tGap.toFixed(1)}px;line-height:1;letter-spacing:-0.4px;transform:translateY(${tDy}px);">5G</span>`
     : "";
   let dbmHtml = "";
-  if (cfg.signal.showDbm) {
-    const dc = argbToCss(cfg.signal.dbmColor, s1Col);
-    const fs = cfg.signal.dbmFontSize || 9;
-    dbmHtml = cfg.signal.dbmTwoRows
+  if (c.signal.showDbm) {
+    const dc = argbToCss(c.signal.dbmColor, s1Col);
+    const fs = c.signal.dbmFontSize || 9;
+    dbmHtml = c.signal.dbmTwoRows
       ? `<span class="pv-two-line" style="font-size:${fs}px;color:${dc};margin-left:2px;"><span>-85</span><span>-91</span></span>`
       : `<span style="font-size:${fs}px;color:${dc};margin-left:2px;">-85dBm</span>`;
   }
-  const dy = (cfg.signal.offsetY || 0) * 0.5;
+  const dy = (c.signal.offsetY || 0) * 0.5;
   return `<span class="pv-item" style="transform:translateY(${dy}px)">${netHtml}<svg width="${w.toFixed(1)}" height="${h.toFixed(1)}" viewBox="0 0 ${w.toFixed(1)} ${h.toFixed(1)}">${shapes}</svg>${dbmHtml}</span>`;
 }
 
-function buildWifiSvg(baseTint) {
-  const sc = (cfg.signal.wifiScale || 100) / 100;
-  const col = argbToCss(cfg.signal.wifiColor, argbToCss(cfg.signal.color, baseTint));
+function buildWifiSvg(baseTint, c = cfg) {
+  const sc = (c.signal.wifiScale || 100) / 100;
+  const col = argbToCss(c.signal.wifiColor, argbToCss(c.signal.color, baseTint));
   const w = 17.0 * sc, h = 13.5 * sc;
-  const dy = (cfg.signal.wifiOffsetY || 0) * 0.5;
+  const dy = (c.signal.wifiOffsetY || 0) * 0.5;
   return `<span class="pv-item" style="transform:translateY(${dy}px)"><svg width="${w.toFixed(1)}" height="${h.toFixed(1)}" viewBox="0 0 24 20" fill="none">
     <path d="M2 7.5C7.6 2.5 16.4 2.5 22 7.5" stroke="${col}" stroke-width="2.4" stroke-linecap="round"/>
     <path d="M5.5 11.2C9.2 7.8 14.8 7.8 18.5 11.2" stroke="${col}" stroke-width="2.4" stroke-linecap="round"/>
@@ -409,56 +480,56 @@ function buildWifiSvg(baseTint) {
   </svg></span>`;
 }
 
-function buildStatusIconsHtml(baseTint) {
+function buildStatusIconsHtml(baseTint, c = cfg) {
   // Mô phỏng 1:1: khi hiện Đảo và tắt "Chống hệ thống tự ẩn icon", HyperOS sẽ tự ẩn cụm icon trạng thái
   if (pvIslandOn && cfg.island && cfg.island.keepIcons === false) return "";
-  const sc = ((cfg.statusIcons.size || 100) / 100) * ((cfg.statusIcons.scale || 100) / 100);
-  const col = argbToCss(cfg.statusIcons.color, baseTint);
+  const sc = ((c.statusIcons.size || 100) / 100) * ((c.statusIcons.scale || 100) / 100);
+  const col = argbToCss(c.statusIcons.color, baseTint);
   const dim = Math.round(14.5 * sc);
-  const gap = Math.max(-2, Math.round(2 + (cfg.statusIcons.spacing || 0)));
-  const dy = (cfg.statusIcons.offsetY || 0) * 0.5;
+  const gap = Math.max(-2, Math.round(2 + (c.statusIcons.spacing || 0)));
+  const dy = (c.statusIcons.offsetY || 0) * 0.5;
   const icons = [];
-  if (!cfg.statusIcons.hideBluetooth) {
+  if (!c.statusIcons.hideBluetooth) {
     icons.push(`<svg width="${dim}" height="${dim}" viewBox="0 0 24 24" fill="none"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11" stroke="${col}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`);
   }
-  if (!cfg.statusIcons.hideMute) {
+  if (!c.statusIcons.hideMute) {
     icons.push(`<svg width="${dim}" height="${dim}" viewBox="0 0 24 24" fill="none"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" stroke="${col}" stroke-width="2"/><path d="M2 2l20 20" stroke="${col}" stroke-width="2.2" stroke-linecap="round"/></svg>`);
   }
-  if (!cfg.statusIcons.hideAlarm) {
+  if (!c.statusIcons.hideAlarm) {
     icons.push(`<svg width="${dim}" height="${dim}" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="13" r="8" stroke="${col}" stroke-width="2"/><path d="M12 9v4l2.5 2" stroke="${col}" stroke-width="2" stroke-linecap="round"/></svg>`);
   }
   if (icons.length === 0) return "";
   return `<span class="pv-item" style="gap:${gap}px;transform:translateY(${dy}px)">${icons.join("")}</span>`;
 }
 
-function buildBatteryHtml(baseTint) {
-  if (!cfg.battery.showIcon) return "";
+function buildBatteryHtml(baseTint, c = cfg) {
+  if (!c.battery.showIcon) return "";
   const pct = liveStats.batPct;
-  const s = ((cfg.battery.iconSize || 100) / 100) * ((cfg.battery.iconScale || 100) / 100);
-  const baseCol = argbToCss(cfg.battery.percentColor, baseTint);
+  const s = ((c.battery.iconSize || 100) / 100) * ((c.battery.iconScale || 100) / 100);
+  const baseCol = argbToCss(c.battery.percentColor, baseTint);
   let fillCol = baseCol;
-  if (pct <= 20 && !isAutoColor(cfg.battery.color20)) fillCol = argbToCss(cfg.battery.color20);
-  else if (pct <= 40 && !isAutoColor(cfg.battery.color40)) fillCol = argbToCss(cfg.battery.color40);
-  else if (pct <= 60 && !isAutoColor(cfg.battery.color60)) fillCol = argbToCss(cfg.battery.color60);
-  else if (pct <= 80 && !isAutoColor(cfg.battery.color80)) fillCol = argbToCss(cfg.battery.color80);
-  else if (!isAutoColor(cfg.battery.color100)) fillCol = argbToCss(cfg.battery.color100);
+  if (pct <= 20 && !isAutoColor(c.battery.color20)) fillCol = argbToCss(c.battery.color20);
+  else if (pct <= 40 && !isAutoColor(c.battery.color40)) fillCol = argbToCss(c.battery.color40);
+  else if (pct <= 60 && !isAutoColor(c.battery.color60)) fillCol = argbToCss(c.battery.color60);
+  else if (pct <= 80 && !isAutoColor(c.battery.color80)) fillCol = argbToCss(c.battery.color80);
+  else if (!isAutoColor(c.battery.color100)) fillCol = argbToCss(c.battery.color100);
 
-  const mode = cfg.battery.percentMode || "inside";
-  const style = cfg.battery.iconStyle || "rect";
-  const pctStr = pct + (cfg.battery.hidePercentSign ? "" : "%");
-  const boltCol = argbToCss(cfg.battery.chargeIconColor, baseCol);
-  const boltSz = 10 * ((cfg.battery.chargeIconSize || 100) / 100);
+  const mode = c.battery.percentMode || "inside";
+  const style = c.battery.iconStyle || "rect";
+  const pctStr = pct + (c.battery.hidePercentSign ? "" : "%");
+  const boltCol = argbToCss(c.battery.chargeIconColor, baseCol);
+  const boltSz = 10 * ((c.battery.chargeIconSize || 100) / 100);
   const boltSvg = liveStats.charging
     ? `<svg width="${(boltSz*0.75).toFixed(1)}" height="${boltSz.toFixed(1)}" viewBox="0 0 10 14" style="margin-left:2px;"><path d="M6.2 0L0 7.8h4.4L3.2 14 10 5.8H5.6z" fill="${boltCol}"/></svg>`
     : "";
 
   if (mode === "text_only") {
-    return `<span class="pv-item" style="font-size:${cfg.battery.percentSize}px;font-weight:700;color:${fillCol}">${pctStr}${boltSvg}</span>`;
+    return `<span class="pv-item" style="font-size:${c.battery.percentSize}px;font-weight:700;color:${fillCol}">${pctStr}${boltSvg}</span>`;
   }
 
   if (style === "circle") {
     const d = 14 * s, r = 5.5, circ = 2 * Math.PI * r, dash = circ * (pct / 100);
-    const outTxt = mode === "outside" ? `<span style="font-size:${cfg.battery.percentSize}px;font-weight:700;color:${baseCol};margin-left:2px">${pctStr}</span>` : "";
+    const outTxt = mode === "outside" ? `<span style="font-size:${c.battery.percentSize}px;font-weight:700;color:${baseCol};margin-left:2px">${pctStr}</span>` : "";
     return `<span class="pv-item"><svg width="${d.toFixed(1)}" height="${d.toFixed(1)}" viewBox="0 0 15 15">
       <circle cx="7.5" cy="7.5" r="${r}" fill="none" stroke="rgba(140,140,140,0.35)" stroke-width="1.8"/>
       <circle cx="7.5" cy="7.5" r="${r}" fill="none" stroke="${fillCol}" stroke-width="1.8" stroke-dasharray="${dash.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 7.5 7.5)"/>
@@ -466,10 +537,10 @@ function buildBatteryHtml(baseTint) {
     </svg>${outTxt}${boltSvg}</span>`;
   }
 
-  const batDy = (cfg.battery.offsetY || 0) * 0.5;
+  const batDy = (c.battery.offsetY || 0) * 0.5;
   if (style === "default") {
     const bw = 24.5 * s, bh = 13.0 * s;
-    const fillColDef = !isAutoColor(cfg.battery.percentColor) ? argbToCss(cfg.battery.percentColor) : (liveStats.charging ? "#34C759" : baseTint);
+    const fillColDef = !isAutoColor(c.battery.percentColor) ? argbToCss(c.battery.percentColor) : (liveStats.charging ? "#34C759" : baseTint);
     const txtColDef = liveStats.charging ? "#FFFFFF" : (pvLightMode ? "#ffffff" : "#000000");
     return `<span class="pv-item" style="transform:translateY(${batDy}px)"><svg width="${(bw+3).toFixed(1)}" height="${bh.toFixed(1)}" viewBox="0 0 ${(bw+3).toFixed(1)} ${bh.toFixed(1)}">
       <rect x="0" y="0" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="3.4" fill="rgba(140,140,140,0.4)"/>
@@ -482,7 +553,7 @@ function buildBatteryHtml(baseTint) {
   const oval = style === "oval";
   const bw = (mode === "inside" ? 26 : 22) * s, bh = 13 * s, rx = oval ? bh / 2 : 3 * s;
   const fw = Math.max(rx, bw * (pct / 100));
-  const insideCol = argbToCss(cfg.battery.insideTextColor, "#000000");
+  const insideCol = argbToCss(c.battery.insideTextColor, "#000000");
   const nub = oval ? "" : `<rect x="${(bw + 0.8).toFixed(1)}" y="${(bh*0.28).toFixed(1)}" width="1.8" height="${(bh*0.44).toFixed(1)}" rx="0.9" fill="${baseCol}"/>`;
   const svgW = bw + (oval ? 1 : 3.2);
 
@@ -490,36 +561,36 @@ function buildBatteryHtml(baseTint) {
   if (mode === "inside") {
     body = `<rect x="0" y="0" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="${rx.toFixed(1)}" fill="rgba(140,140,140,0.38)"/>
       <rect x="0" y="0" width="${fw.toFixed(1)}" height="${bh.toFixed(1)}" rx="${rx.toFixed(1)}" fill="${fillCol}"/>
-      <text x="${(bw/2).toFixed(1)}" y="${(bh*0.76).toFixed(1)}" text-anchor="middle" font-size="${Math.min(cfg.battery.percentSize, 9.8*s).toFixed(1)}" font-weight="800" fill="${insideCol}">${pctStr}</text>`;
+      <text x="${(bw/2).toFixed(1)}" y="${(bh*0.76).toFixed(1)}" text-anchor="middle" font-size="${Math.min(c.battery.percentSize, 9.8*s).toFixed(1)}" font-weight="800" fill="${insideCol}">${pctStr}</text>`;
   } else {
     body = `<rect x="0.8" y="0.8" width="${(bw-1.6).toFixed(1)}" height="${(bh-1.6).toFixed(1)}" rx="${rx.toFixed(1)}" fill="none" stroke="${baseCol}" stroke-width="1.3"/>
       <rect x="2.2" y="2.2" width="${Math.max(1, (bw-4.4)*(pct/100)).toFixed(1)}" height="${(bh-4.4).toFixed(1)}" rx="1.2" fill="${fillCol}"/>`;
   }
 
-  const outTxt = mode === "outside" ? `<span style="font-size:${cfg.battery.percentSize}px;font-weight:700;color:${baseCol};margin-left:3px">${pctStr}</span>` : "";
+  const outTxt = mode === "outside" ? `<span style="font-size:${c.battery.percentSize}px;font-weight:700;color:${baseCol};margin-left:3px">${pctStr}</span>` : "";
   return `<span class="pv-item"><svg width="${svgW.toFixed(1)}" height="${bh.toFixed(1)}" viewBox="0 0 ${svgW.toFixed(1)} ${bh.toFixed(1)}">${body}${nub}</svg>${outTxt}${boltSvg}</span>`;
 }
 
-function buildTempInfoHtml(baseTint, compact1Line = false) {
-  if (!cfg.tempInfo || !cfg.tempInfo.show) return "";
-  const baseCol = argbToCss(cfg.tempInfo.color, baseTint);
-  const batCol = argbToCss(cfg.tempInfo.batteryColor, baseCol);
-  const cpuCol = argbToCss(cfg.tempInfo.cpuColor, baseCol);
-  const twoRows = cfg.tempInfo.twoRows && !compact1Line;
-  const fs = compact1Line ? Math.min(cfg.tempInfo.size || 8, 8.5) : ((twoRows && cfg.dualRow.enabled) ? Math.min(cfg.tempInfo.size || 8, 9.0) : (cfg.tempInfo.size || 8));
-  const unit = cfg.tempInfo.unit ?? "°C";
-  const fw = cfg.tempInfo.bold ? 700 : 500;
-  const lh = ((cfg.tempInfo.lineSpacing || 88) / 100 + 0.1).toFixed(2);
-  const dy = (cfg.tempInfo.offsetY || 0) * 0.5;
+function buildTempInfoHtml(baseTint, compact1Line = false, c = cfg) {
+  if (!c.tempInfo || !c.tempInfo.show) return "";
+  const baseCol = argbToCss(c.tempInfo.color, baseTint);
+  const batCol = argbToCss(c.tempInfo.batteryColor, baseCol);
+  const cpuCol = argbToCss(c.tempInfo.cpuColor, baseCol);
+  const twoRows = c.tempInfo.twoRows && !compact1Line;
+  const fs = compact1Line ? Math.min(c.tempInfo.size || 8, 8.5) : ((twoRows && cfg.dualRow.enabled) ? Math.min(c.tempInfo.size || 8, 9.0) : (c.tempInfo.size || 8));
+  const unit = c.tempInfo.unit ?? "°C";
+  const fw = c.tempInfo.bold ? 700 : 500;
+  const lh = ((c.tempInfo.lineSpacing || 88) / 100 + 0.1).toFixed(2);
+  const dy = (c.tempInfo.offsetY || 0) * 0.5;
   const parts = [];
-  if (cfg.tempInfo.batteryTemp) {
+  if (c.tempInfo.batteryTemp) {
     const num = parseFloat(liveStats.batTemp) || 38.5;
-    const val = cfg.tempInfo.batteryDecimal === false ? Math.round(num) : num.toFixed(1);
-    parts.push(`<span style="color:${batCol}">${cfg.tempInfo.batteryLabel ?? "Pin "}${val}${unit}</span>`);
+    const val = c.tempInfo.batteryDecimal === false ? Math.round(num) : num.toFixed(1);
+    parts.push(`<span style="color:${batCol}">${c.tempInfo.batteryLabel ?? "Pin "}${val}${unit}</span>`);
   }
-  if (cfg.tempInfo.cpuTemp) {
+  if (c.tempInfo.cpuTemp) {
     const num = parseFloat(liveStats.cpuTemp) || 51;
-    parts.push(`<span style="color:${cpuCol}">${cfg.tempInfo.cpuLabel ?? "CPU "}${Math.round(num)}${unit}</span>`);
+    parts.push(`<span style="color:${cpuCol}">${c.tempInfo.cpuLabel ?? "CPU "}${Math.round(num)}${unit}</span>`);
   }
   if (parts.length === 0) return "";
   if (!twoRows || parts.length === 1) {
@@ -528,28 +599,28 @@ function buildTempInfoHtml(baseTint, compact1Line = false) {
   return `<span class="pv-two-line" style="font-size:${fs}px;font-weight:${fw};line-height:${lh};transform:translateY(${dy}px)">${parts.join("")}</span>`;
 }
 
-function buildPowerInfoHtml(baseTint, compact1Line = false) {
-  if (!cfg.powerInfo || !cfg.powerInfo.show) return "";
-  const baseCol = argbToCss(cfg.powerInfo.color, baseTint);
-  const currCol = argbToCss(cfg.powerInfo.currentColor, baseCol);
-  const wattCol = argbToCss(cfg.powerInfo.wattColor, baseCol);
-  const twoRows = cfg.powerInfo.twoRows && !compact1Line;
-  const fs = compact1Line ? Math.min(cfg.powerInfo.size || 8, 8.5) : ((twoRows && cfg.dualRow.enabled) ? Math.min(cfg.powerInfo.size || 8, 9.0) : (cfg.powerInfo.size || 8));
-  const fw = cfg.powerInfo.bold ? 700 : 500;
-  const lh = ((cfg.powerInfo.lineSpacing || 88) / 100 + 0.1).toFixed(2);
-  const dy = (cfg.powerInfo.offsetY || 0) * 0.5;
-  const sign = cfg.powerInfo.showSign ? (liveStats.charging ? "+" : "-") : "";
+function buildPowerInfoHtml(baseTint, compact1Line = false, c = cfg) {
+  if (!c.powerInfo || !c.powerInfo.show) return "";
+  const baseCol = argbToCss(c.powerInfo.color, baseTint);
+  const currCol = argbToCss(c.powerInfo.currentColor, baseCol);
+  const wattCol = argbToCss(c.powerInfo.wattColor, baseCol);
+  const twoRows = c.powerInfo.twoRows && !compact1Line;
+  const fs = compact1Line ? Math.min(c.powerInfo.size || 8, 8.5) : ((twoRows && cfg.dualRow.enabled) ? Math.min(c.powerInfo.size || 8, 9.0) : (c.powerInfo.size || 8));
+  const fw = c.powerInfo.bold ? 700 : 500;
+  const lh = ((c.powerInfo.lineSpacing || 88) / 100 + 0.1).toFixed(2);
+  const dy = (c.powerInfo.offsetY || 0) * 0.5;
+  const sign = c.powerInfo.showSign ? (liveStats.charging ? "+" : "-") : "";
   const parts = [];
-  if (cfg.powerInfo.current) {
+  if (c.powerInfo.current) {
     const ma = parseInt(liveStats.currentMa, 10) || 463;
-    const cu = cfg.powerInfo.currentUnit ?? "mA";
+    const cu = c.powerInfo.currentUnit ?? "mA";
     const cStr = cu === "A" ? `${sign}${(ma/1000).toFixed(2)}A` : `${sign}${ma}${cu}`;
     parts.push(`<span style="color:${currCol}">${cStr}</span>`);
   }
-  if (cfg.powerInfo.watt) {
+  if (c.powerInfo.watt) {
     const w = parseFloat(liveStats.watt) || 1.8;
-    const wu = cfg.powerInfo.wattUnit ?? "W";
-    const wStr = (cfg.powerInfo.wattDecimal === false ? Math.round(w) : w.toFixed(1)) + wu;
+    const wu = c.powerInfo.wattUnit ?? "W";
+    const wStr = (c.powerInfo.wattDecimal === false ? Math.round(w) : w.toFixed(1)) + wu;
     parts.push(`<span style="color:${wattCol}">${wStr}</span>`);
   }
   if (parts.length === 0) return "";
@@ -559,46 +630,47 @@ function buildPowerInfoHtml(baseTint, compact1Line = false) {
   return `<span class="pv-two-line" style="font-size:${fs}px;font-weight:${fw};line-height:${lh};transform:translateY(${dy}px)">${parts.join("")}</span>`;
 }
 
-function renderSlotPreview(slot, baseTint, compact1Line = false) {
+function renderSlotPreview(slot, baseTint, compact1Line = false, c = cfg) {
   switch (slot) {
     case "clock": {
-      if (!cfg.clock.show) return "";
-      const col = argbToCss(cfg.clock.color, baseTint);
-      const dy = (cfg.clock.offsetY || 0) * 0.5;
-      const pad = (cfg.clock.spacing || 0) * 0.25;
-      return `<span class="pv-item pv-clock-el" style="font-size:${cfg.clock.size}px;color:${col};${fontStyleCss(cfg.clock.font)}transform:translateY(${dy}px);padding:0 ${pad}px;">${formatPreviewClock()}</span>`;
+      if (!c.clock.show) return "";
+      const col = argbToCss(c.clock.color, baseTint);
+      const dy = (c.clock.offsetY || 0) * 0.5;
+      const pad = (c.clock.spacing || 0) * 0.25;
+      return `<span class="pv-item pv-clock-el" style="font-size:${c.clock.size}px;color:${col};${fontStyleCss(c.clock.font)}transform:translateY(${dy}px);padding:0 ${pad}px;">${formatPreviewClock(c)}</span>`;
     }
     case "date": {
-      if (!cfg.date.show) return "";
-      const col = argbToCss(cfg.date.color, baseTint);
-      const pad = (cfg.date.spacing || 0) * 0.25;
-      return `<span class="pv-item" style="font-size:${cfg.date.size}px;color:${col};${fontStyleCss(cfg.date.font)}padding:0 ${pad}px;">${formatPreviewDate()}</span>`;
+      if (!c.date.show) return "";
+      const col = argbToCss(c.date.color, baseTint);
+      const dy = (c.date.offsetY || 0) * 0.5;
+      const pad = (c.date.spacing || 0) * 0.25;
+      return `<span class="pv-item" style="font-size:${c.date.size}px;color:${col};${fontStyleCss(c.date.font)}transform:translateY(${dy}px);padding:0 ${pad}px;">${formatPreviewDate(c)}</span>`;
     }
     case "weather": {
-      if (!cfg.weather.show) return "";
-      const col = argbToCss(cfg.weather.color, baseTint);
-      const dy = (cfg.weather.offsetY || 0) * 0.5;
+      if (!c.weather.show) return "";
+      const col = argbToCss(c.weather.color, baseTint);
+      const dy = (c.weather.offsetY || 0) * 0.5;
       let txt = "";
       if (cfg.weather.autoSync && liveStats.weather.valid) {
         const w = liveStats.weather;
-        const unit = cfg.weather.unit ?? "°C";
+        const unit = c.weather.unit ?? "°C";
         const tempStr = unit === "°F" ? (Math.round(w.tempExactC * 9 / 5 + 32) + "°F") : (w.tempC + unit);
-        const customIc = (cfg.weather.icon || "").trim();
-        const ic = customIc || (cfg.weather.showIcon !== false ? w.iconEmoji : "");
-        const cond = (cfg.weather.showCondition && w.conditionTextVi) ? (" " + w.conditionTextVi) : "";
+        const customIc = (c.weather.icon || "").trim();
+        const ic = customIc || (c.weather.showIcon !== false ? w.iconEmoji : "");
+        const cond = (c.weather.showCondition && w.conditionTextVi) ? (" " + w.conditionTextVi) : "";
         txt = ((ic ? ic + " " : "") + tempStr + cond).trim();
       } else {
-        txt = ((cfg.weather.icon || "") + " " + (cfg.weather.text || "24°C")).trim();
+        txt = ((c.weather.icon || "") + " " + (c.weather.text || "24°C")).trim();
       }
-      return `<span class="pv-item" style="font-size:${cfg.weather.size}px;color:${col};${fontStyleCss(cfg.weather.font)}transform:translateY(${dy}px);">${txt}</span>`;
+      return `<span class="pv-item" style="font-size:${c.weather.size}px;color:${col};${fontStyleCss(c.weather.font)}transform:translateY(${dy}px);">${txt}</span>`;
     }
     case "notifications": {
       if (!pvHasNotif) return "";
       const osHideNotif = pvIslandOn && cfg.island && cfg.island.keepIcons === false;
-      const sc = ((cfg.notifications.size || 100) / 100) * ((cfg.notifications.scale || 100) / 100);
+      const sc = ((c.notifications.size || 100) / 100) * ((c.notifications.scale || 100) / 100);
       const sz = Math.round(13 * sc);
-      const colored = cfg.notifications.colored !== false;
-      const monoCol = argbToCss(cfg.notifications.color, baseTint);
+      const colored = c.notifications.colored !== false;
+      const monoCol = argbToCss(c.notifications.color, baseTint);
       const list = osHideNotif
         ? [{ bg: "#2196F3", ch: "Z" }]
         : [
@@ -606,40 +678,40 @@ function renderSlotPreview(slot, baseTint, compact1Line = false) {
             { bg: "#00C853", ch: "M" },
             { bg: "#FF5722", ch: "S" }
           ];
-      if (cfg.notifications.reverseOrder) list.reverse();
+      if (c.notifications.reverseOrder) list.reverse();
       return `<span class="pv-notif-group">${list.map(n =>
         `<span class="pv-notif-dot" style="width:${sz}px;height:${sz}px;background:${colored ? n.bg : monoCol};color:${colored ? '#fff' : (pvLightMode ? '#fff' : '#000')}">${n.ch}</span>`
       ).join("")}</span>`;
     }
     case "status_icons":
-      return buildStatusIconsHtml(baseTint);
+      return buildStatusIconsHtml(baseTint, c);
     case "wifi":
-      return buildWifiSvg(baseTint);
+      return buildWifiSvg(baseTint, c);
     case "mobile":
-      return buildSignalSvg(baseTint);
+      return buildSignalSvg(baseTint, c);
     case "netspeed": {
-      if (cfg.netspeed.style === "none") return "";
-      const col = argbToCss(cfg.netspeed.color, baseTint);
-      const upCol = argbToCss(cfg.netspeed.upColor, col);
-      const dnCol = argbToCss(cfg.netspeed.downColor, col);
-      const twoLines = cfg.netspeed.style === "two_lines" && !compact1Line;
-      const fs = compact1Line ? Math.min(cfg.netspeed.size, 8.5) : ((twoLines && cfg.dualRow.enabled) ? Math.min(cfg.netspeed.size, 8.8) : cfg.netspeed.size);
-      const lh = (0.85 + (cfg.netspeed.verticalHeight / 100) * 0.35).toFixed(2);
-      const dy = (cfg.netspeed.offsetY || 0) * 0.5;
+      if (c.netspeed.style === "none") return "";
+      const col = argbToCss(c.netspeed.color, baseTint);
+      const upCol = argbToCss(c.netspeed.upColor, col);
+      const dnCol = argbToCss(c.netspeed.downColor, col);
+      const twoLines = c.netspeed.style === "two_lines" && !compact1Line;
+      const fs = compact1Line ? Math.min(c.netspeed.size, 8.5) : ((twoLines && cfg.dualRow.enabled) ? Math.min(c.netspeed.size, 8.8) : c.netspeed.size);
+      const lh = (0.85 + (c.netspeed.verticalHeight / 100) * 0.35).toFixed(2);
+      const dy = (c.netspeed.offsetY || 0) * 0.5;
       if (twoLines) {
-        return `<span class="pv-two-line" style="font-size:${fs}px;line-height:${lh};${fontStyleCss(cfg.netspeed.font)}transform:translateY(${dy}px)"><span style="color:${upCol}">14.4K▲</span><span style="color:${dnCol}">15.6K▼</span></span>`;
+        return `<span class="pv-two-line" style="font-size:${fs}px;line-height:${lh};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)"><span style="color:${upCol}">14.4K▲</span><span style="color:${dnCol}">15.6K▼</span></span>`;
       }
-      if (compact1Line && cfg.netspeed.style === "two_lines") {
-        return `<span class="pv-item" style="font-size:${fs}px;color:${dnCol};${fontStyleCss(cfg.netspeed.font)}transform:translateY(${dy}px)">15.6K▼</span>`;
+      if (compact1Line && c.netspeed.style === "two_lines") {
+        return `<span class="pv-item" style="font-size:${fs}px;color:${dnCol};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)">15.6K▼</span>`;
       }
-      return `<span class="pv-item" style="font-size:${fs}px;color:${col};${fontStyleCss(cfg.netspeed.font)}transform:translateY(${dy}px)">24.5K</span>`;
+      return `<span class="pv-item" style="font-size:${fs}px;color:${col};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)">24.5K</span>`;
     }
     case "temp_info":
-      return buildTempInfoHtml(baseTint, compact1Line);
+      return buildTempInfoHtml(baseTint, compact1Line, c);
     case "power_info":
-      return buildPowerInfoHtml(baseTint, compact1Line);
+      return buildPowerInfoHtml(baseTint, compact1Line, c);
     case "battery":
-      return buildBatteryHtml(baseTint);
+      return buildBatteryHtml(baseTint, c);
     default:
       return "";
   }
@@ -658,6 +730,7 @@ function renderLivePreview() {
   const islMode = isl.mode || "auto_3row";
   const want3RowPv = islMode === "always_3row" || (islMode === "auto_3row" && pvIslandOn);
   const showIslandPill = pvIslandOn;
+  const c = getPreviewCfg();
 
   // Chiều cao tương đối theo heightPx (hỗ trợ chiều cao riêng khi 3 dòng)
   const effH = (want3RowPv && isl.heightPx > 0) ? isl.heightPx : cfg.dualRow.heightPx;
@@ -665,21 +738,21 @@ function renderLivePreview() {
   shell.style.height = hPx + "px";
 
   subInfo.textContent = want3RowPv
-    ? `3 hàng (Đảo)`
+    ? (isl.independentConfig !== false ? "3 hàng (Riêng)" : "3 hàng (Đảo)")
     : `${cfg.dualRow.enabled ? "2 hàng" : "1 hàng"}`;
 
   // Thanh pin trên/dưới
-  if (cfg.enabled && cfg.battery.barEnabled) {
+  if (cfg.enabled && c.battery.barEnabled) {
     batBar.style.display = "block";
-    batBar.style.height = Math.max(1, cfg.battery.barThickness) + "px";
-    batBar.style.top = cfg.battery.barStyle === "bottom" ? "auto" : "0";
-    batBar.style.bottom = cfg.battery.barStyle === "bottom" ? "0" : "auto";
+    batBar.style.height = Math.max(1, c.battery.barThickness) + "px";
+    batBar.style.top = c.battery.barStyle === "bottom" ? "auto" : "0";
+    batBar.style.bottom = c.battery.barStyle === "bottom" ? "0" : "auto";
     const pct = liveStats.batPct;
-    const bg = cfg.battery.barGradient
-      ? `linear-gradient(90deg, ${argbToCss(cfg.battery.barGradShade)}, ${argbToCss(cfg.battery.barGradEdge)}, ${argbToCss(cfg.battery.barGradMiddle)}, ${argbToCss(cfg.battery.barGradEdge)}, ${argbToCss(cfg.battery.barGradShade)})`
-      : argbToCss(liveStats.charging ? cfg.battery.barChargingColor : (pct <= 20 ? cfg.battery.barLowColor : cfg.battery.barColor));
+    const bg = c.battery.barGradient
+      ? `linear-gradient(90deg, ${argbToCss(c.battery.barGradShade)}, ${argbToCss(c.battery.barGradEdge)}, ${argbToCss(c.battery.barGradMiddle)}, ${argbToCss(c.battery.barGradEdge)}, ${argbToCss(c.battery.barGradShade)})`
+      : argbToCss(liveStats.charging ? c.battery.barChargingColor : (pct <= 20 ? c.battery.barLowColor : c.battery.barColor));
     batBar.style.background = bg;
-    if (cfg.battery.barStyle === "center") {
+    if (c.battery.barStyle === "center") {
       const m = (100 - pct) / 2;
       batBar.style.left = m + "%";
       batBar.style.right = m + "%";
@@ -701,11 +774,11 @@ function renderLivePreview() {
   }
 
   // Lề trên/dưới + lề riêng cho từng dòng (Hàng 1 & Hàng 2) + khoảng cách & dịch chuyển dọc
-  const baseH = Math.round((cfg.dualRow.marginHoriz || 0) * 0.4);
+  const baseH = Math.round((want3RowPv ? (isl.marginHoriz || 0) : (cfg.dualRow.marginHoriz || 0)) * 0.4);
   const topMVal = want3RowPv ? (isl.marginTop ?? 1) : (cfg.dualRow.marginTop || 0);
   const botMVal = want3RowPv ? (isl.marginBottom ?? 1) : (cfg.dualRow.marginBottom ?? 2);
-  const padTop = Math.round(topMVal * 0.35) + (cfg.battery.barEnabled && cfg.battery.barStyle !== "bottom" ? cfg.battery.barThickness + 1 : 0);
-  const padBot = Math.round(botMVal * 0.35) + (cfg.battery.barEnabled && cfg.battery.barStyle === "bottom" ? cfg.battery.barThickness + 1 : 0);
+  const padTop = Math.round(topMVal * 0.35) + (c.battery.barEnabled && c.battery.barStyle !== "bottom" ? c.battery.barThickness + 1 : 0);
+  const padBot = Math.round(botMVal * 0.35) + (c.battery.barEnabled && c.battery.barStyle === "bottom" ? c.battery.barThickness + 1 : 0);
   content.style.padding = `${padTop}px ${baseH}px ${padBot}px ${baseH}px`;
 
   const r1L = Math.round((cfg.dualRow.row1MarginLeft ?? 18) * 0.45);
@@ -718,31 +791,31 @@ function renderLivePreview() {
   const colDy = Math.round((cfg.dualRow.collapsedOffsetY || 0) * 0.45);
   const padH = r1L;
 
-  const leftW = cfg.dualRow.leftRatio || 50;
+  const leftW = want3RowPv ? (isl.leftRatio || 50) : (cfg.dualRow.leftRatio || 50);
   const rightW = 100 - leftW;
   const camW = (cfg.dualRow.cameraLocation === "none" || cfg.dualRow.cameraWidth <= 0) ? 0 : Math.round(cfg.dualRow.cameraWidth * 0.34);
-  const pillStyle = cfg.iconBg.enabled
-    ? `background:${argbToCss(cfg.iconBg.color)};border-radius:${cfg.iconBg.cornerRadius}px;padding:1px 5px;`
+  const pillStyle = c.iconBg.enabled
+    ? `background:${argbToCss(c.iconBg.color)};border-radius:${c.iconBg.cornerRadius}px;padding:1px 5px;`
     : "";
 
   const slotGap = cfg.dualRow.slotGap ?? 2;
   const getExtraGap = (s) => ({
-    mobile: cfg.signal.spacing || 0,
-    wifi: cfg.signal.wifiSpacing || 0,
-    battery: cfg.battery.iconSpacing || 0,
-    temp_info: cfg.tempInfo.spacing || 0,
-    power_info: cfg.powerInfo.spacing || 0,
-    netspeed: cfg.netspeed.spacing || 0,
-    clock: cfg.clock.spacing || 0,
-    date: cfg.date.spacing || 0,
-    weather: cfg.weather.spacing || 0,
-    notifications: cfg.notifications.spacing || 0
+    mobile: c.signal.spacing || 0,
+    wifi: c.signal.wifiSpacing || 0,
+    battery: c.battery.iconSpacing || 0,
+    temp_info: c.tempInfo.spacing || 0,
+    power_info: c.powerInfo.spacing || 0,
+    netspeed: c.netspeed.spacing || 0,
+    clock: c.clock.spacing || 0,
+    date: c.date.spacing || 0,
+    weather: c.weather.spacing || 0,
+    notifications: c.notifications.spacing || 0
   }[s] || 0);
 
   const makeZone = (list, align) => {
     const items = (list || [])
       .filter(s => !(cfg.dualRow.enabled && cfg.dualRow.clockSpan2Rows && s === "clock"))
-      .map((s) => ({ s, html: renderSlotPreview(s, baseTint) }))
+      .map((s) => ({ s, html: renderSlotPreview(s, baseTint, false, c) }))
       .filter(x => !!x.html);
     const html = items.map((x, idx) => {
       const ml = idx === 0 ? Math.max(0, getExtraGap(x.s)) : (slotGap + getExtraGap(x.s));
@@ -757,7 +830,7 @@ function renderLivePreview() {
       ? `<div class="pv-cam-hole" style="width:${camW}px"></div>`
       : "";
     const centerHtml = includeCenter && cfg.layout.center.length && cfg.dualRow.showCenterWhenIsland
-      ? `<div class="pv-side center">${cfg.layout.center.map(s => renderSlotPreview(s, baseTint)).join("")}</div>`
+      ? `<div class="pv-side center">${cfg.layout.center.map(s => renderSlotPreview(s, baseTint, false, c)).join("")}</div>`
       : "";
 
     let mid = "";
@@ -798,7 +871,7 @@ function renderLivePreview() {
 
     const renderRow3Zone = (list, gapPx, c1L) => {
       const items = (list || [])
-        .map((s) => ({ s, html: renderSlotPreview(s, baseTint, c1L) }))
+        .map((s) => ({ s, html: renderSlotPreview(s, baseTint, c1L, c) }))
         .filter((x) => !!x.html);
       const html = items.map((x, idx) => {
         const ml = idx === 0 ? Math.max(0, getExtraGap(x.s)) : (gapPx + getExtraGap(x.s));
@@ -873,7 +946,7 @@ function renderLivePreview() {
     const renderZoneInner = (list) => {
       const items = (list || [])
         .filter(s => !(cfg.dualRow.enabled && cfg.dualRow.clockSpan2Rows && s === "clock"))
-        .map((s) => ({ s, html: renderSlotPreview(s, baseTint) }))
+        .map((s) => ({ s, html: renderSlotPreview(s, baseTint, false, c) }))
         .filter(x => !!x.html);
       const html = items.map((x, idx) => {
         const ml = idx === 0 ? Math.max(0, getExtraGap(x.s)) : (slotGap + getExtraGap(x.s));
@@ -913,14 +986,14 @@ function renderLivePreview() {
     const legacyAsymCam = !cfg.dualRow.autoCollapseLeft && !cfg.dualRow.autoCollapseRight
       && (cfg.dualRow.cameraPosition === "top" || cfg.dualRow.cameraPosition === "bottom");
 
-    if (cfg.dualRow.clockSpan2Rows && cfg.clock.show) {
+    if (cfg.dualRow.clockSpan2Rows && c.clock.show) {
       const leftColHtml = buildColHtml("left", cfg.layout.topLeft, cfg.layout.bottomLeft, !!cfg.dualRow.autoCollapseLeft, 0, 0);
       const rightColHtml = buildColHtml("right", cfg.layout.topRight, cfg.layout.bottomRight, !!cfg.dualRow.autoCollapseRight, 0, 0);
       const camSpacer = camW > 0 ? `<div class="pv-cam-hole" style="width:${camW}px"></div>` : "";
       const centerHtml = cfg.layout.center.length && cfg.dualRow.showCenterWhenIsland
-        ? `<div class="pv-side center">${cfg.layout.center.map(s => renderSlotPreview(s, baseTint)).join("")}</div>` : "";
+        ? `<div class="pv-side center">${cfg.layout.center.map(s => renderSlotPreview(s, baseTint, false, c)).join("")}</div>` : "";
       content.innerHTML = singleCamDot + `<div class="pv-cols-wrap" style="gap:4px;padding:0 ${r1R}px 0 ${r1L}px;">
-        ${renderSlotPreview("clock", baseTint)}
+        ${renderSlotPreview("clock", baseTint, false, c)}
         ${leftColHtml}${centerHtml || camSpacer}${rightColHtml}
       </div>`;
     } else if (!legacyAsymCam) {
@@ -928,7 +1001,7 @@ function renderLivePreview() {
       const rightColHtml = buildColHtml("right", cfg.layout.topRight, cfg.layout.bottomRight, !!cfg.dualRow.autoCollapseRight, r1R, r2R);
       const camSpacer = camW > 0 ? `<div class="pv-cam-hole" style="width:${camW}px"></div>` : "";
       const centerHtml = cfg.layout.center.length && cfg.dualRow.showCenterWhenIsland
-        ? `<div class="pv-side center">${cfg.layout.center.map(s => renderSlotPreview(s, baseTint)).join("")}</div>` : "";
+        ? `<div class="pv-side center">${cfg.layout.center.map(s => renderSlotPreview(s, baseTint, false, c)).join("")}</div>` : "";
       let mid = "";
       if (cfg.dualRow.cameraLocation === "left") mid = camSpacer + leftColHtml + centerHtml + rightColHtml;
       else if (cfg.dualRow.cameraLocation === "right") mid = leftColHtml + centerHtml + rightColHtml + camSpacer;
@@ -953,12 +1026,12 @@ function renderLivePreview() {
   }
 
   // Hiệu ứng thời tiết ngay trong khung xem trước
-  if (cfg.weather.animEnabled) startPreviewWeatherAnim();
+  if (c.weather.animEnabled) startPreviewWeatherAnim();
   else stopPreviewWeatherAnim();
 }
 
-function resolvePreviewWeatherStyle() {
-  const s = cfg.weather.animStyle || "auto";
+function resolvePreviewWeatherStyle(c = getPreviewCfg()) {
+  const s = c.weather.animStyle || "auto";
   if (s !== "auto") return s;
   if (liveStats.weather && liveStats.weather.valid && liveStats.weather.conditionType) {
     return liveStats.weather.conditionType;
@@ -1111,7 +1184,8 @@ function startPreviewWeatherAnim() {
   if (pvWeatherRaf) return;
 
   const tick = (now) => {
-    if (!cfg.enabled || !cfg.weather.animEnabled) { stopPreviewWeatherAnim(); return; }
+    const pc = getPreviewCfg();
+    if (!cfg.enabled || !pc.weather.animEnabled) { stopPreviewWeatherAnim(); return; }
     const w = cvs.offsetWidth || 360;
     const h = cvs.offsetHeight || 44;
     if (cvs.width !== w || cvs.height !== h || !pvWeatherState || pvWeatherState.w !== w || pvWeatherState.h !== h) {
@@ -1123,11 +1197,11 @@ function startPreviewWeatherAnim() {
     S.lastTs = now;
     S.t += dt;
 
-    const style = resolvePreviewWeatherStyle();
+    const style = resolvePreviewWeatherStyle(pc);
     const hr = new Date().getHours();
     const isNight = style === "clear_night" || ((liveStats.weather.valid ? liveStats.weather.isNight : (hr < 6 || hr >= 18)) && style !== "sun");
-    const op = Math.max(0.2, Math.min(1.0, (cfg.weather.animOpacity ?? 80) / 100));
-    const inten = Math.max(0.4, Math.min(1.5, (cfg.weather.animIntensity ?? 100) / 100));
+    const op = Math.max(0.2, Math.min(1.0, (pc.weather.animOpacity ?? 80) / 100));
+    const inten = Math.max(0.4, Math.min(1.5, (pc.weather.animIntensity ?? 100) / 100));
 
     ctx.clearRect(0, 0, w, h);
 
@@ -1559,27 +1633,95 @@ function shiftTile3(dir) {
 }
 
 // ==================== HIỂN THỊ TOÀN BỘ GIAO DIỆN ====================
+function syncBoard3Mount() {
+  const b2 = document.getElementById("homeBoard2Card");
+  const homeSlot = document.getElementById("homeBoard3Slot");
+  const islSlot = document.getElementById("islandBoard3Slot");
+  const b3 = document.getElementById("board3Card");
+  if (!b2 || !homeSlot || !islSlot || !b3) return;
+  if (currentPageId === "home" && editingProfile === "3row") {
+    b2.classList.add("hidden");
+    homeSlot.classList.remove("hidden");
+    if (b3.parentElement !== homeSlot) homeSlot.appendChild(b3);
+  } else {
+    b2.classList.remove("hidden");
+    homeSlot.classList.add("hidden");
+    if (b3.parentElement !== islSlot) islSlot.appendChild(b3);
+  }
+}
+
+function setEditingProfile(mode, silentToast = false) {
+  editingProfile = mode === "3row" ? "3row" : "2row";
+  if (editingProfile === "3row") {
+    ensureProfile3();
+    if (cfg.island.independentConfig === false) {
+      cfg.island.independentConfig = true;
+      scheduleLiveSync(true, false, 0);
+    }
+    setPvIslandState(true);
+  } else {
+    setPvIslandState(false);
+  }
+  document.getElementById("pfTab2")?.classList.toggle("active", editingProfile === "2row");
+  document.getElementById("pfTab3")?.classList.toggle("active", editingProfile === "3row");
+  document.getElementById("pf3Strip")?.classList.toggle("hidden", editingProfile !== "3row");
+  document.body.classList.toggle("editing-3row", editingProfile === "3row");
+  syncBoard3Mount();
+  renderAll();
+  if (!silentToast) {
+    showToast(editingProfile === "3row"
+      ? "Đang chỉnh Hồ sơ 3 dòng (Độc lập) — mọi mục lưu riêng cho 3 dòng!"
+      : "Đang chỉnh Hồ sơ 2 dòng (Bình thường)");
+  }
+}
+
+async function toggleDeviceIslandPreview() {
+  deviceIslandTestOn = !deviceIslandTestOn;
+  const btn = document.getElementById("btnTestIslandDevice");
+  if (btn) {
+    btn.textContent = deviceIslandTestOn ? "⏹ Dừng thử" : "▶ Thử ngay";
+    btn.classList.toggle("danger-btn", deviceIslandTestOn);
+    btn.classList.toggle("accent-btn", !deviceIslandTestOn);
+  }
+  const btn2 = document.getElementById("btnPf3PreviewDev");
+  if (btn2) {
+    btn2.textContent = deviceIslandTestOn ? "⏹ Dừng" : "▶ Thử máy";
+    btn2.classList.toggle("active", deviceIslandTestOn);
+  }
+  const sub = document.getElementById("islandTestSub");
+  if (sub) {
+    sub.textContent = deviceIslandTestOn
+      ? "Đang ép hiển thị 3 dòng trực tiếp trên thanh trạng thái thật — hãy kéo thanh trượt để chỉnh!"
+      : "Bật tạm chế độ 3 dòng ngay trên thanh trạng thái thật để tinh chỉnh kể cả khi chưa có Đảo";
+  }
+  await ksuExec(`am broadcast -a com.hyperstatusbar.PREVIEW_ISLAND --ez enabled ${deviceIslandTestOn} >/dev/null 2>&1`);
+  showToast(deviceIslandTestOn ? "Đã bật chế độ thử 3 dòng trên máy thật!" : "Đã tắt chế độ thử, trở về tự động");
+}
+
 function renderAll() {
+  ensureProfile3();
   document.getElementById("masterEnabled").checked = !!cfg.enabled;
   document.querySelectorAll("[data-path]").forEach((el) => {
-    const v = getPath(cfg, el.dataset.path);
+    const v = getPath(cfg, effectivePath(el.dataset.path));
     if (el.type === "checkbox") el.checked = !!v;
     else if (v !== undefined) el.value = v;
   });
   document.querySelectorAll("[data-val]").forEach((el) => {
-    const v = getPath(cfg, el.dataset.val);
+    const p = el.dataset.val;
+    const v = getPath(cfg, effectivePath(p));
     if (v !== undefined) {
-      el.textContent = (el.dataset.val === "dualRow.collapsedMargin" && Number(v) < 0) ? "Tự động" : v;
+      el.textContent = (p === "dualRow.collapsedMargin" && Number(v) < 0) ? "Tự động" : v;
     }
   });
   document.querySelectorAll("[data-hex]").forEach((el) => {
-    const v = getPath(cfg, el.dataset.hex) || "#00000000";
+    const v = getPath(cfg, effectivePath(el.dataset.hex)) || "#00000000";
     el.textContent = isAutoColor(v) ? "Tự động theo nền" : v;
   });
   document.querySelectorAll("[data-swatch]").forEach((el) => {
-    const v = getPath(cfg, el.dataset.swatch) || "#00000000";
+    const v = getPath(cfg, effectivePath(el.dataset.swatch)) || "#00000000";
     el.style.backgroundColor = argbToCss(v);
   });
+  syncBoard3Mount();
   renderBoard();
   renderBoard3();
   renderLivePreview();
@@ -1596,10 +1738,16 @@ function setPvIslandState(on) {
 }
 
 function navigate(pageId) {
+  if (pageId === "resize" && editingProfile === "3row") {
+    pageId = "island";
+    showToast("Đang mở kích thước, lề & bố cục riêng của 3 dòng");
+  }
+  currentPageId = pageId;
   document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
   document.getElementById("page-" + pageId).classList.add("active");
   document.getElementById("btnBack").classList.toggle("hidden", pageId === "home");
   window.scrollTo(0, 0);
+  syncBoard3Mount();
   if (pageId === "other") loadSystemStates();
   if (pageId === "weather") pollSyncedWeather();
   if (pageId === "island" && !pvIslandOn) setPvIslandState(true);
@@ -1607,9 +1755,10 @@ function navigate(pageId) {
 
 // ==================== BỘ CHỌN MÀU ARGB ====================
 function openColorPicker(path, title) {
-  activeColorPath = path;
-  document.getElementById("colorModalTitle").textContent = title || "Chọn màu";
-  const { a, r, g, b } = parseArgb(getPath(cfg, path) || "#00000000");
+  activeColorPath = effectivePath(path);
+  const tag = (editingProfile === "3row" && isProfile3Path(path)) ? " (3 dòng)" : "";
+  document.getElementById("colorModalTitle").textContent = (title || "Chọn màu") + tag;
+  const { a, r, g, b } = parseArgb(getPath(cfg, activeColorPath) || "#00000000");
   setCpSliders(a, r, g, b);
   document.getElementById("colorModal").classList.remove("hidden");
 }
@@ -1816,22 +1965,31 @@ function bindAll() {
     };
   }
 
+  document.getElementById("pfTab2")?.addEventListener("click", () => setEditingProfile("2row"));
+  document.getElementById("pfTab3")?.addEventListener("click", () => setEditingProfile("3row"));
+  document.getElementById("btnPf3PreviewDev")?.addEventListener("click", () => toggleDeviceIslandPreview());
+  document.getElementById("btnPf3Copy2")?.addEventListener("click", () => {
+    copy2RowTo3Row();
+    renderAll();
+    scheduleLiveSync(true, false, 0);
+    showToast("Đã sao chép toàn bộ cài đặt 2 dòng sang hồ sơ 3 dòng!");
+  });
+  document.getElementById("btnCopy2To3")?.addEventListener("click", () => {
+    copy2RowTo3Row();
+    renderAll();
+    scheduleLiveSync(true, false, 0);
+    showToast("Đã sao chép toàn bộ cài đặt 2 dòng sang hồ sơ 3 dòng!");
+  });
+  document.getElementById("btnReset3Profile")?.addEventListener("click", () => {
+    reset3RowProfile();
+    renderAll();
+    scheduleLiveSync(true, false, 0);
+    showToast("Đã đặt lại hồ sơ 3 dòng về mặc định!");
+  });
+
   const btnTestIslandDevice = document.getElementById("btnTestIslandDevice");
   if (btnTestIslandDevice) {
-    btnTestIslandDevice.onclick = async () => {
-      deviceIslandTestOn = !deviceIslandTestOn;
-      btnTestIslandDevice.textContent = deviceIslandTestOn ? "⏹ Dừng thử" : "▶ Thử ngay";
-      btnTestIslandDevice.classList.toggle("danger-btn", deviceIslandTestOn);
-      btnTestIslandDevice.classList.toggle("accent-btn", !deviceIslandTestOn);
-      const sub = document.getElementById("islandTestSub");
-      if (sub) {
-        sub.textContent = deviceIslandTestOn
-          ? "Đang ép hiển thị 3 dòng trực tiếp trên thanh trạng thái thật — hãy kéo thanh trượt để chỉnh!"
-          : "Bật tạm chế độ 3 dòng ngay trên thanh trạng thái thật để tinh chỉnh kể cả khi chưa có Đảo";
-      }
-      await ksuExec(`am broadcast -a com.hyperstatusbar.PREVIEW_ISLAND --ez enabled ${deviceIslandTestOn} >/dev/null 2>&1`);
-      showToast(deviceIslandTestOn ? "Đã bật chế độ thử 3 dòng trên máy thật!" : "Đã tắt chế độ thử, trở về tự động");
-    };
+    btnTestIslandDevice.onclick = () => toggleDeviceIslandPreview();
   }
 
   document.getElementById("btnTile3Close").onclick = () => document.getElementById("tileModal3").classList.add("hidden");
@@ -1907,7 +2065,15 @@ function bindAll() {
     const ev = (el.type === "range" || el.type === "text") ? "input" : "change";
     el.addEventListener(ev, () => {
       let val = el.type === "checkbox" ? el.checked : ((el.type === "range" || el.dataset.num === "1") ? Number(el.value) : el.value);
-      setPath(cfg, p, val);
+      const effP = effectivePath(p);
+      setPath(cfg, effP, val);
+      // Nếu đang chỉnh hồ sơ 3 dòng và tự đổi số dòng của Mạng / Nhiệt độ / mA-W -> tự tắt ép 1 dòng gọn để áp dụng đúng!
+      if (editingProfile === "3row" && cfg.island && cfg.island.compactSingleLine
+          && (p === "netspeed.style" || p === "tempInfo.twoRows" || p === "powerInfo.twoRows")) {
+        cfg.island.compactSingleLine = false;
+        document.querySelectorAll('[data-path="island.compactSingleLine"]').forEach((cb) => { cb.checked = false; });
+        showToast("Đã tự tắt 'Ép 1 dòng gọn' để dùng đúng số dòng bạn chọn cho 3 dòng!");
+      }
       // Sync any duplicate controls sharing the same data-path (e.g. Home + Subpage quick toggle)
       document.querySelectorAll(`[data-path="${p}"]`).forEach((other) => {
         if (other === el) return;
@@ -1938,19 +2104,19 @@ function bindAll() {
 
   document.querySelectorAll("[data-datefmt]").forEach((btn) => {
     btn.onclick = () => {
-      cfg.date.format = btn.dataset.datefmt;
+      setPath(cfg, effectivePath("date.format"), btn.dataset.datefmt);
       renderAll();
-      scheduleLiveSync(true);
+      scheduleLiveSync(true, false, 0);
     };
   });
 
   document.querySelectorAll("[data-templbl]").forEach((btn) => {
     btn.onclick = () => {
       const [bLbl, cLbl] = btn.dataset.templbl.split("|");
-      cfg.tempInfo.batteryLabel = bLbl;
-      cfg.tempInfo.cpuLabel = cLbl;
+      setPath(cfg, effectivePath("tempInfo.batteryLabel"), bLbl);
+      setPath(cfg, effectivePath("tempInfo.cpuLabel"), cLbl);
       renderAll();
-      scheduleLiveSync(true);
+      scheduleLiveSync(true, false, 0);
     };
   });
 
@@ -2110,24 +2276,26 @@ async function loadConfig() {
       cfg = deepMerge(structuredClone(DEFAULT_CONFIG), parsed);
     } catch (_) {}
   }
+  ensureProfile3();
   await syncHyperOsCoordsIntoConfig();
   renderAll();
   pollRealDeviceStats();
 }
 
 function triggerPreviewClockAnim() {
+  const pc = getPreviewCfg();
   const el = document.querySelector(".pv-clock-el");
-  if (!el || !cfg.clock.digitsAnim || cfg.clock.digitsAnim === "none") return;
+  if (!el || !pc.clock.digitsAnim || pc.clock.digitsAnim === "none") return;
   el.classList.remove("anim-move_down", "anim-move_up", "anim-fade", "anim-scale");
   void el.offsetWidth;
-  el.classList.add("anim-" + cfg.clock.digitsAnim);
+  el.classList.add("anim-" + pc.clock.digitsAnim);
 }
 
 // Cập nhật đồng hồ & nhấp nháy dấu : mỗi giây trên khung xem trước
 let lastPvClock = "";
 setInterval(() => {
   pvColonOn = !pvColonOn;
-  const nextStr = formatPreviewClock();
+  const nextStr = formatPreviewClock(getPreviewCfg());
   const changed = lastPvClock && nextStr.replace(/[: ]/g, "") !== lastPvClock.replace(/[: ]/g, "");
   lastPvClock = nextStr;
   renderLivePreview();

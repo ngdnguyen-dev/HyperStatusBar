@@ -235,8 +235,11 @@
     "autoCollapseEmpty": true,
     "animEnabled": true,
     "keepIcons": true,
+    "independentConfig": true,
     "marginTop": 1,
     "marginBottom": 1,
+    "marginHoriz": 0,
+    "leftRatio": 50,
     "rowGap": -2,
     "slotGap": 1,
     "row1MarginLeft": 16,
@@ -257,6 +260,7 @@
       "row1Right": ["mobile", "wifi", "battery"],
       "row2Right": ["temp_info", "power_info"],
       "row3Right": ["netspeed", "status_icons"]
-    }
+    },
+    "profile3": {}
   }
 }
