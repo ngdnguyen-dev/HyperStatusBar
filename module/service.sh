@@ -19,7 +19,6 @@ while [ "$(getprop sys.boot_completed)" != "1" ]; do
 done
 sleep 3
 
-# Re-sync config in case SystemUI started early
-cp "$CFG_FILE" "$TMP_CFG" 2>/dev/null
-chmod 0644 "$TMP_CFG" 2>/dev/null
-am broadcast -a com.hyperstatusbar.RELOAD_CONFIG --es config_path "$TMP_CFG" >/dev/null 2>&1
+# Re-sync config via SELinux-safe Base64 broadcast in case SystemUI started early
+B64=$(base64 "$CFG_FILE" 2>/dev/null | tr -d '\n\r')
+[ -n "$B64" ] && am broadcast -a com.hyperstatusbar.RELOAD_CONFIG --es config_b64 "$B64" >/dev/null 2>&1

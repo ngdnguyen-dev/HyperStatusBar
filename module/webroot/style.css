@@ -84,7 +84,26 @@ body {
   font-size: 10px;
 }
 .pv-badge { color: var(--green); font-weight: 700; letter-spacing: 0.4px; }
+.pv-header-right { display: flex; align-items: center; gap: 6px; }
+.pv-mini-btn {
+  background: var(--card2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 7px;
+  padding: 2px 7px; font-size: 10px; font-weight: 600; cursor: pointer;
+}
+.pv-mini-btn.off { background: rgba(255, 152, 0, 0.16); color: #ffb74d; border-color: rgba(255, 152, 0, 0.4); }
 .pv-subinfo { color: var(--muted); }
+.pv-cols-wrap {
+  display: flex; align-items: center; width: 100%; height: 100%; min-height: 0;
+}
+.pv-col {
+  display: flex; flex-direction: column; justify-content: center; height: 100%; min-width: 0; overflow: hidden;
+}
+.pv-col-row {
+  flex: 1; display: flex; align-items: center; min-height: 0; min-width: 0; white-space: nowrap;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+.pv-col-row.left { justify-content: flex-start; transform-origin: left center; }
+.pv-col-row.right { justify-content: flex-end; transform-origin: right center; }
 
 .live-sb-shell {
   position: relative;

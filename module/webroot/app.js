@@ -32,7 +32,10 @@ const SWATCH_COLORS = [
 const DEFAULT_CONFIG = {
   enabled: true,
   dualRow: {
-    enabled: true, showOnLockscreen: true, controlCenterBarMode: "smart", heightPx: 0, marginTop: 0, marginHoriz: 0, marginCorners: 20,
+    enabled: true, showOnLockscreen: true, controlCenterBarMode: "smart",
+    autoCollapseLeft: true, autoCollapseRight: false, autoCollapseMode: "auto",
+    collapsedScale: 110, collapsedMargin: -1, autoCollapseAnim: true,
+    heightPx: 0, marginTop: 0, marginHoriz: 0, marginCorners: 20,
     row1MarginLeft: 18, row1MarginRight: 18, row2MarginLeft: 6, row2MarginRight: 6, rowGap: 0, slotGap: 2,
     leftRatio: 50, clockSpan2Rows: false, cameraLocation: "center", cameraPosition: "both",
     cameraWidth: 80, showCenterWhenIsland: true
@@ -103,6 +106,7 @@ let activeColorPath = null;
 let activeTile = null;
 let autoSaveTimer = null;
 let pvLightMode = false;
+let pvHasNotif = true;
 let pvColonOn = true;
 let pvWeatherRaf = null;
 let pvParticles = [];
@@ -219,10 +223,9 @@ async function saveAndApply(silent = false, demoClock = false) {
   const extraDemo = demoClock ? " --ez demo_clock true" : "";
   const cmd = [
     `mkdir -p /data/adb/hyperstatusbar`,
-    `echo '${b64}' | base64 -d > "${CFG_PATH}"`,
-    `cp "${CFG_PATH}" "${TMP_PATH}"`,
-    `chmod 0644 "${CFG_PATH}" "${TMP_PATH}"`,
-    `am broadcast -a com.hyperstatusbar.RELOAD_CONFIG --es config_path "${TMP_PATH}"${extraDemo} >/dev/null 2>&1`
+    `printf '%s' '${b64}' | base64 -d > "${CFG_PATH}"`,
+    `chmod 0644 "${CFG_PATH}"`,
+    `am broadcast -a com.hyperstatusbar.RELOAD_CONFIG --es config_b64 "${b64}"${extraDemo} >/dev/null 2>&1`
   ].join(" && ");
   const res = await ksuExec(cmd);
   if (!silent) {
@@ -524,6 +527,7 @@ function renderSlotPreview(slot, baseTint) {
       return `<span class="pv-item" style="font-size:${cfg.weather.size}px;color:${col};font-weight:700;">${txt}</span>`;
     }
     case "notifications": {
+      if (!pvHasNotif) return "";
       const sc = ((cfg.notifications.size || 100) / 100) * ((cfg.notifications.scale || 100) / 100);
       const sz = Math.round(13 * sc);
       const colored = cfg.notifications.colored !== false;
@@ -697,14 +701,74 @@ function renderLivePreview() {
   if (cfg.dualRow.enabled) {
     const camTop = cfg.dualRow.cameraPosition === "top" || cfg.dualRow.cameraPosition === "both";
     const camBot = cfg.dualRow.cameraPosition === "bottom" || cfg.dualRow.cameraPosition === "both";
-    if (cfg.dualRow.clockSpan2Rows && cfg.clock.show) {
-      content.innerHTML = singleCamDot + `<div style="display:flex;align-items:center;width:100%;height:100%;gap:4px;padding:0 ${r1R}px 0 ${r1L}px;">
-        ${renderSlotPreview("clock", baseTint)}
-        <div style="flex:1;display:flex;flex-direction:column;height:100%;min-width:0;">
-          ${makeRow(cfg.layout.topLeft, cfg.layout.topRight, camTop, true, 0, 0)}
-          ${makeRow(cfg.layout.bottomLeft, cfg.layout.bottomRight, camBot, false, 0, 0, `margin-top:${rGap}px;`)}
-        </div>
+    const acMode = cfg.dualRow.autoCollapseMode || "auto";
+    const colScale = (cfg.dualRow.collapsedScale || 100) / 100;
+    const customColM = (cfg.dualRow.collapsedMargin ?? -1) >= 0 ? Math.round((cfg.dualRow.collapsedMargin || 0) * 0.45) : -1;
+
+    const renderZoneInner = (list) => {
+      const items = (list || [])
+        .filter(s => !(cfg.dualRow.enabled && cfg.dualRow.clockSpan2Rows && s === "clock"))
+        .map((s) => ({ s, html: renderSlotPreview(s, baseTint) }))
+        .filter(x => !!x.html);
+      const html = items.map((x, idx) => {
+        const ml = idx === 0 ? Math.max(0, getExtraGap(x.s)) : (slotGap + getExtraGap(x.s));
+        return `<span style="display:inline-flex;align-items:center;margin-left:${ml}px">${x.html}</span>`;
+      }).join("");
+      const st = html && pillStyle ? pillStyle : "";
+      return { html, wrapped: `<span style="display:inline-flex;align-items:center;${st}">${html}</span>` };
+    };
+
+    const isQuadEmpty = (list, renderedHtml) => {
+      if (renderedHtml) return false;
+      if (acMode === "notif_only") return (list || []).includes("notifications");
+      return true;
+    };
+
+    const buildColHtml = (side, topList, botList, allowCollapse, m1, m2) => {
+      const topR = renderZoneInner(topList);
+      const botR = renderZoneInner(botList);
+      const topEmpty = allowCollapse && isQuadEmpty(topList, topR.html);
+      const botEmpty = allowCollapse && isQuadEmpty(botList, botR.html);
+      const sideFlex = side === "left" ? leftW : rightW;
+      const mProp = side === "left" ? "padding-left" : "padding-right";
+      const colM = customColM >= 0 ? customColM : m1;
+
+      if (botEmpty && !topEmpty) {
+        return `<div class="pv-col" style="flex:${sideFlex};"><div class="pv-col-row ${side}" style="${mProp}:${colM}px;transform:scale(${colScale});">${topR.wrapped}</div></div>`;
+      }
+      if (topEmpty && !botEmpty) {
+        return `<div class="pv-col" style="flex:${sideFlex};"><div class="pv-col-row ${side}" style="${mProp}:${colM}px;transform:scale(${colScale});">${botR.wrapped}</div></div>`;
+      }
+      return `<div class="pv-col" style="flex:${sideFlex};">
+        <div class="pv-col-row ${side}" style="${mProp}:${m1}px;">${topR.wrapped}</div>
+        <div class="pv-col-row ${side}" style="${mProp}:${m2}px;margin-top:${rGap}px;">${botR.wrapped}</div>
       </div>`;
+    };
+
+    const legacyAsymCam = !cfg.dualRow.autoCollapseLeft && !cfg.dualRow.autoCollapseRight
+      && (cfg.dualRow.cameraPosition === "top" || cfg.dualRow.cameraPosition === "bottom");
+
+    if (cfg.dualRow.clockSpan2Rows && cfg.clock.show) {
+      const leftColHtml = buildColHtml("left", cfg.layout.topLeft, cfg.layout.bottomLeft, !!cfg.dualRow.autoCollapseLeft, 0, 0);
+      const rightColHtml = buildColHtml("right", cfg.layout.topRight, cfg.layout.bottomRight, !!cfg.dualRow.autoCollapseRight, 0, 0);
+      const camSpacer = camW > 0 ? `<div class="pv-cam-hole" style="width:${camW}px"></div>` : "";
+      const centerHtml = cfg.layout.center.length && cfg.dualRow.showCenterWhenIsland
+        ? `<div class="pv-side center">${cfg.layout.center.map(s => renderSlotPreview(s, baseTint)).join("")}</div>` : "";
+      content.innerHTML = singleCamDot + `<div class="pv-cols-wrap" style="gap:4px;padding:0 ${r1R}px 0 ${r1L}px;">
+        ${renderSlotPreview("clock", baseTint)}
+        ${leftColHtml}${centerHtml || camSpacer}${rightColHtml}
+      </div>`;
+    } else if (!legacyAsymCam) {
+      const leftColHtml = buildColHtml("left", cfg.layout.topLeft, cfg.layout.bottomLeft, !!cfg.dualRow.autoCollapseLeft, r1L, r2L);
+      const rightColHtml = buildColHtml("right", cfg.layout.topRight, cfg.layout.bottomRight, !!cfg.dualRow.autoCollapseRight, r1R, r2R);
+      const camSpacer = camW > 0 ? `<div class="pv-cam-hole" style="width:${camW}px"></div>` : "";
+      const centerHtml = cfg.layout.center.length && cfg.dualRow.showCenterWhenIsland
+        ? `<div class="pv-side center">${cfg.layout.center.map(s => renderSlotPreview(s, baseTint)).join("")}</div>` : "";
+      let mid = "";
+      if (cfg.dualRow.cameraLocation === "left") mid = camSpacer + leftColHtml + centerHtml + rightColHtml;
+      else if (cfg.dualRow.cameraLocation === "right") mid = leftColHtml + centerHtml + rightColHtml + camSpacer;
+      else mid = leftColHtml + (centerHtml || camSpacer) + rightColHtml;
+      content.innerHTML = singleCamDot + `<div class="pv-cols-wrap">${mid}</div>`;
     } else {
       content.innerHTML = singleCamDot
         + makeRow(cfg.layout.topLeft, cfg.layout.topRight, camTop, true, r1L, r1R)
@@ -888,7 +952,9 @@ function renderAll() {
   });
   document.querySelectorAll("[data-val]").forEach((el) => {
     const v = getPath(cfg, el.dataset.val);
-    if (v !== undefined) el.textContent = v;
+    if (v !== undefined) {
+      el.textContent = (el.dataset.val === "dualRow.collapsedMargin" && Number(v) < 0) ? "Tự động" : v;
+    }
   });
   document.querySelectorAll("[data-hex]").forEach((el) => {
     const v = getPath(cfg, el.dataset.hex) || "#00000000";
@@ -1045,6 +1111,17 @@ function bindAll() {
     showToast(pvLightMode ? "Nền xem trước: Sáng" : "Nền xem trước: Tối");
   };
 
+  const btnPvNotif = document.getElementById("btnPvNotif");
+  if (btnPvNotif) {
+    btnPvNotif.onclick = () => {
+      pvHasNotif = !pvHasNotif;
+      btnPvNotif.textContent = pvHasNotif ? "🔔 Có TB" : "🔕 0 TB";
+      btnPvNotif.classList.toggle("off", !pvHasNotif);
+      renderLivePreview();
+      showToast(pvHasNotif ? "Xem trước: Đang có thông báo (2 hàng)" : "Xem trước: Không có thông báo (thử thu gọn 1 hàng)");
+    };
+  }
+
   document.querySelectorAll("[data-nav]").forEach((btn) => {
     btn.onclick = () => navigate(btn.dataset.nav);
   });
@@ -1060,8 +1137,15 @@ function bindAll() {
     el.addEventListener(ev, () => {
       let val = el.type === "checkbox" ? el.checked : (el.type === "range" ? Number(el.value) : el.value);
       setPath(cfg, p, val);
-      const valEl = document.querySelector(`[data-val="${p}"]`);
-      if (valEl) valEl.textContent = val;
+      // Sync any duplicate controls sharing the same data-path (e.g. Home + Subpage quick toggle)
+      document.querySelectorAll(`[data-path="${p}"]`).forEach((other) => {
+        if (other === el) return;
+        if (other.type === "checkbox") other.checked = !!val;
+        else other.value = val;
+      });
+      document.querySelectorAll(`[data-val="${p}"]`).forEach((valEl) => {
+        valEl.textContent = (p === "dualRow.collapsedMargin" && Number(val) < 0) ? "Tự động" : val;
+      });
       scheduleLiveSync(true);
     });
   });

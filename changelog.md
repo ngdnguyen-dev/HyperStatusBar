@@ -1,5 +1,21 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v2.6.0 (2026-12-27)
+### Tự động thu gọn 1 ↔ 2 hàng thông minh
+- **Kiến trúc cột độc lập Trái / Phải**: Cho phép bên trái (và/hoặc bên phải) tự gộp thành **1 hàng căn giữa** khi dòng trên hoặc dòng dưới trống (ví dụ khi không có thông báo), rồi tự động tách lại **2 hàng** ngay lập tức (`~16ms` qua `OnHierarchyChangeListener`) khi thông báo mới đến — trong khi phía đối diện vẫn giữ nguyên bố cục 2 hàng ổn định.
+- **Nhận diện thông minh kể cả khi đổi widget khác Thông báo**:
+  - Chế độ **`Tự động thông minh (Mọi mục trống/ẩn)`** *(mặc định)*: Tự gộp 1 hàng khi dòng kia trống hoàn toàn (0 thông báo, tốc độ mạng ẩn khi 0, dòng/W chỉ hiện khi sạc, Wi-Fi ngắt kết nối hoặc bỏ trống ô) và tự giữ 2 hàng nếu bạn đặt mục luôn hiển thị (Ngày tháng, Thời tiết...).
+  - Chế độ **`Chỉ khi không có thông báo`**: Chỉ thu gọn khi dòng đó chứa mục Thông báo đang trống; nếu đổi sang widget khác sẽ giữ cố định 2 hàng.
+- **Bộ tuỳ chỉnh đầy đủ trong WebUI** (nút bật nhanh ngoài Trang chính + mục chuyên sâu trong *Kích thước & Vùng camera*):
+  - Bật/tắt riêng cho **Bên trái** (`autoCollapseLeft`) & **Bên phải** (`autoCollapseRight`).
+  - **Phóng to nhẹ khi thu gọn 1 hàng** (`100–135%`, mặc định `110%`) neo đúng mép trái/phải không cắt chữ.
+  - **Lề ngang riêng khi thu gọn 1 hàng** (`-1 = Tự động theo Hàng 1` chống giật ngang, hoặc kéo `0–60`).
+  - **Hiệu ứng trượt mượt 1 ↔ 2 hàng** (`220ms`, bật/tắt tuỳ ý).
+- **Nút giả lập `🔔 Có TB / 🔕 0 TB` ngay trên khung xem trước 1:1** trong WebUI để thử hiệu ứng thu gọn trực quan trước khi áp dụng.
+- **Sửa lỗi SELinux Enforcing trên Android 17 / HyperOS 4 khi áp dụng nóng từ WebUI**: Chuyển cơ chế đồng bộ trực tiếp sang `config_b64` qua Broadcast (không còn phụ thuộc `/data/local/tmp`, áp dụng tức thì `< 15ms` không cần khởi động lại SystemUI).
+
+---
+
 ## v2.5.0 (2026-12-27)
 ### Tối ưu hiệu năng, pin & độ mượt 120Hz
 - **0ms Binder IPC trên Main UI Thread**: Gom toàn bộ I/O (`sysfs` nhiệt độ/dòng/W, `TelephonyManager`, `ConnectivityManager`) sang 1 luồng nền ưu tiên thấp duy nhất `HyperSB-IO`.

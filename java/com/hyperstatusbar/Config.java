@@ -30,6 +30,12 @@ public class Config {
     public boolean showCenterWhenIsland = true;
     public boolean showOnLockscreen = true;
     public String controlCenterBarMode = "smart"; // smart, hide_all, hide_fake, off
+    public boolean autoCollapseLeft = true;
+    public boolean autoCollapseRight = false;
+    public String autoCollapseMode = "auto"; // auto, notif_only
+    public int collapsedScale = 110; // 100..135 (%)
+    public int collapsedMargin = -1; // -1 = auto (follow row1 margin), 0..60
+    public boolean autoCollapseAnim = true;
 
     // 4-quadrant + center layout
     public List<String> topLeft = new ArrayList<>(Arrays.asList("clock", "date"));
@@ -248,6 +254,12 @@ public class Config {
                 } else if (dr.has("hideControlCenterFakeBar")) {
                     c.controlCenterBarMode = dr.optBoolean("hideControlCenterFakeBar", true) ? "smart" : "off";
                 }
+                c.autoCollapseLeft = dr.optBoolean("autoCollapseLeft", c.autoCollapseLeft);
+                c.autoCollapseRight = dr.optBoolean("autoCollapseRight", c.autoCollapseRight);
+                c.autoCollapseMode = dr.optString("autoCollapseMode", c.autoCollapseMode);
+                c.collapsedScale = clamp(dr.optInt("collapsedScale", c.collapsedScale), 100, 135);
+                c.collapsedMargin = clamp(dr.optInt("collapsedMargin", c.collapsedMargin), -1, 60);
+                c.autoCollapseAnim = dr.optBoolean("autoCollapseAnim", c.autoCollapseAnim);
             }
 
             JSONObject ly = root.optJSONObject("layout");

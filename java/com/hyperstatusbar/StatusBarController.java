@@ -22,6 +22,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -99,8 +100,14 @@ public class StatusBarController {
     private String lastNotifStyleSig = "";
 
     private LinearLayout hyperRoot;
+    private LinearLayout leftCol, rightCol;
     private LinearLayout topLeftBox, bottomLeftBox, centerBox, topRightBox, bottomRightBox;
     private LinearLayout filteredStatusIconsBox;
+    private boolean useColumnDualRow = false;
+    private int leftCollapseState = -1;  // 0=both, 1=topOnly, 2=bottomOnly
+    private int rightCollapseState = -1; // 0=both, 1=topOnly, 2=bottomOnly
+    private boolean notifHierarchyHooked = false;
+    private static final DecelerateInterpolator COLLAPSE_INTERP = new DecelerateInterpolator(1.8f);
 
     private StatusBarWidgets widgets;
     private DualSignalView dualSignalView;
@@ -163,6 +170,7 @@ public class StatusBarController {
                     }
                     syncFilteredStatusIcons();
                     styleNotifArea();
+                    syncAutoCollapse(true);
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "Watcher error: " + t.getMessage());
@@ -199,11 +207,17 @@ public class StatusBarController {
         registerReceivers();
         mainHandler.post(() -> {
             widgets = new StatusBarWidgets(app, mainHandler, bgHandler);
-            widgets.setOnVisualUpdate(this::invalidateKeyguardMirror);
+            widgets.setOnVisualUpdate(() -> {
+                syncAutoCollapse(true);
+                invalidateKeyguardMirror();
+            });
             widgets.clockView.setOnFrameCallback(this::invalidateKeyguardMirror);
             dualSignalView = new DualSignalView(app);
             customWifiView = new CustomWifiView(app);
-            customWifiView.setOnVisualUpdate(this::invalidateKeyguardMirror);
+            customWifiView.setOnVisualUpdate(() -> {
+                syncAutoCollapse(true);
+                invalidateKeyguardMirror();
+            });
             customBatteryView = new CustomBatteryView(app);
             stockBatteryMirrorView = new StockBatteryMirrorView(app);
             batteryBarView = new BatteryBarView(app);
@@ -234,7 +248,18 @@ public class StatusBarController {
         BroadcastReceiver reloadReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                String json = intent.getStringExtra("config_json");
+                String json = null;
+                String b64 = intent.getStringExtra("config_b64");
+                if (b64 != null && !b64.isEmpty()) {
+                    try {
+                        byte[] raw = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                        json = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (json == null || json.isEmpty()) {
+                    json = intent.getStringExtra("config_json");
+                }
                 if (json == null || json.isEmpty()) {
                     String path = intent.getStringExtra("config_path");
                     json = readFileText(path != null && !path.isEmpty() ? path : SHARED_CONFIG_FILE);
@@ -1302,6 +1327,7 @@ public class StatusBarController {
         lastNotifStyleSig = "";
         syncFilteredStatusIcons();
         styleNotifArea();
+        syncAutoCollapse(false);
         syncAdaptiveTint();
         syncKeyguardVisibility();
         invalidateKeyguardMirror();
@@ -1364,6 +1390,14 @@ public class StatusBarController {
         topRightBox = makeRowBox(Gravity.END | Gravity.CENTER_VERTICAL);
         bottomRightBox = makeRowBox(Gravity.END | Gravity.CENTER_VERTICAL);
         centerBox = makeRowBox(Gravity.CENTER);
+        attachScalePivotGuard(topLeftBox, true);
+        attachScalePivotGuard(bottomLeftBox, true);
+        attachScalePivotGuard(topRightBox, false);
+        attachScalePivotGuard(bottomRightBox, false);
+        leftCol = null;
+        rightCol = null;
+        leftCollapseState = -1;
+        rightCollapseState = -1;
 
         int camW = computeCameraWidthPx();
         float leftW = cfg.leftRatio;
@@ -1375,8 +1409,46 @@ public class StatusBarController {
         int r2R = dpInt(cfg.row2MarginRight * 0.5f);
         int rGap = dpInt(cfg.rowGap * 0.5f);
 
-        if (cfg.dualRowEnabled && !cfg.clockSpan2Rows) {
-            // 2 independent full-width horizontal rows with separate Left/Right margins for Row 1 & Row 2!
+        boolean legacyAsymCam = !cfg.autoCollapseLeft && !cfg.autoCollapseRight
+            && ("top".equals(cfg.cameraPosition) || "bottom".equals(cfg.cameraPosition));
+        useColumnDualRow = cfg.dualRowEnabled && !cfg.clockSpan2Rows && !legacyAsymCam;
+
+        if (useColumnDualRow) {
+            // Independent Left & Right 2-row columns so either side can seamlessly auto-collapse to 1 centered row!
+            hyperRoot.setOrientation(LinearLayout.HORIZONTAL);
+            hyperRoot.setGravity(Gravity.CENTER_VERTICAL);
+
+            leftCol = new LinearLayout(app);
+            leftCol.setOrientation(LinearLayout.VERTICAL);
+            leftCol.setGravity(Gravity.CENTER_VERTICAL);
+            leftCol.setClipChildren(false);
+            leftCol.setClipToPadding(false);
+
+            LinearLayout.LayoutParams tlLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            tlLp.setMarginStart(r1L);
+            LinearLayout.LayoutParams blLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            blLp.setMarginStart(r2L);
+            blLp.topMargin = rGap;
+            leftCol.addView(topLeftBox, tlLp);
+            leftCol.addView(bottomLeftBox, blLp);
+
+            rightCol = new LinearLayout(app);
+            rightCol.setOrientation(LinearLayout.VERTICAL);
+            rightCol.setGravity(Gravity.CENTER_VERTICAL);
+            rightCol.setClipChildren(false);
+            rightCol.setClipToPadding(false);
+
+            LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            trLp.setMarginEnd(r1R);
+            LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            brLp.setMarginEnd(r2R);
+            brLp.topMargin = rGap;
+            rightCol.addView(topRightBox, trLp);
+            rightCol.addView(bottomRightBox, brLp);
+
+            assembleRowWithCamera(hyperRoot, leftCol, rightCol, camW, leftW, rightW, true);
+        } else if (cfg.dualRowEnabled && !cfg.clockSpan2Rows) {
+            // Legacy asymmetric cameraPosition (top/bottom only) when auto-collapse is disabled
             hyperRoot.setOrientation(LinearLayout.VERTICAL);
 
             LinearLayout row1 = buildHorizontalRow(topLeftBox, topRightBox,
@@ -1403,21 +1475,23 @@ public class StatusBarController {
             LinearLayout leftSide = new LinearLayout(app);
             leftSide.setOrientation(LinearLayout.HORIZONTAL);
             leftSide.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            leftSide.setClipChildren(true);
+            leftSide.setClipChildren(false);
             if (cfg.clockShow) {
                 detachFromParent(widgets.clockView);
                 leftSide.addView(widgets.clockView, wrapLp());
             }
             LinearLayout leftRows = new LinearLayout(app);
             leftRows.setOrientation(LinearLayout.VERTICAL);
-            leftRows.setClipChildren(true);
+            leftRows.setGravity(Gravity.CENTER_VERTICAL);
+            leftRows.setClipChildren(false);
             leftRows.addView(topLeftBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
             leftRows.addView(bottomLeftBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
             leftSide.addView(leftRows, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
             LinearLayout rightSide = new LinearLayout(app);
             rightSide.setOrientation(LinearLayout.VERTICAL);
-            rightSide.setClipChildren(true);
+            rightSide.setGravity(Gravity.CENTER_VERTICAL);
+            rightSide.setClipChildren(false);
             rightSide.addView(topRightBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
             rightSide.addView(bottomRightBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -1442,6 +1516,306 @@ public class StatusBarController {
         applyIconBackground(topRightBox);
         applyIconBackground(bottomRightBox);
         applyIconBackground(centerBox);
+
+        hookNotifHierarchyListener();
+    }
+
+    private void attachScalePivotGuard(final View v, final boolean anchorStart) {
+        if (v == null) return;
+        v.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+            view.setPivotX(anchorStart ? 0f : (r - l));
+            view.setPivotY((b - t) * 0.5f);
+        });
+    }
+
+    private void hookNotifHierarchyListener() {
+        if (notifHierarchyHooked || !(stockNotifArea instanceof ViewGroup)) return;
+        ViewGroup container = (ViewGroup) stockNotifArea;
+        if (container.getChildCount() > 0 && container.getChildAt(0) instanceof ViewGroup) {
+            container = (ViewGroup) container.getChildAt(0);
+        }
+        notifHierarchyHooked = true;
+        container.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            @Override
+            public void onChildViewAdded(View parent, View child) {
+                mainHandler.post(() -> {
+                    if (screenOn && cfg.enabled) {
+                        lastNotifStyleSig = "";
+                        styleNotifArea();
+                        syncAutoCollapse(true);
+                    }
+                });
+            }
+
+            @Override
+            public void onChildViewRemoved(View parent, View child) {
+                mainHandler.post(() -> {
+                    if (screenOn && cfg.enabled) {
+                        syncAutoCollapse(true);
+                    }
+                });
+            }
+        });
+    }
+
+    private boolean hasActiveNotifications() {
+        if (stockNotifArea == null) return false;
+        return hasActiveNotifChildRecursive(stockNotifArea, 0);
+    }
+
+    private boolean hasActiveNotifChildRecursive(View v, int depth) {
+        if (v == null || depth > 4) return false;
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View ch = vg.getChildAt(i);
+                if (ch == null || ch.getVisibility() != View.VISIBLE || ch.getAlpha() <= 0.05f) continue;
+                if (ch instanceof ViewGroup) {
+                    if (hasActiveNotifChildRecursive(ch, depth + 1)) return true;
+                } else {
+                    int visState = getIconVisibleStateRaw(ch);
+                    if (visState == 2) continue; // 2 == STATE_HIDDEN
+                    if (ch instanceof ImageView) {
+                        if (((ImageView) ch).getDrawable() != null) return true;
+                    } else if (ch instanceof TextView) {
+                        CharSequence t = ((TextView) ch).getText();
+                        if (t != null && t.length() > 0) return true;
+                    } else {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private int getIconVisibleStateRaw(View v) {
+        Class<?> cls = v.getClass();
+        Method m;
+        if (visStateMethodCache.containsKey(cls)) {
+            m = visStateMethodCache.get(cls);
+        } else {
+            try {
+                m = cls.getMethod("getVisibleState");
+            } catch (Throwable ignored) {
+                m = null;
+            }
+            visStateMethodCache.put(cls, m);
+        }
+        if (m == null) return 0;
+        try {
+            Object st = m.invoke(v);
+            if (st instanceof Integer) return (Integer) st;
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    private boolean isBlankText(TextView tv) {
+        if (tv == null) return true;
+        CharSequence t = tv.getText();
+        return t == null || t.length() == 0;
+    }
+
+    private boolean isSlotVisuallyActive(String slot) {
+        if (slot == null) return false;
+        switch (slot) {
+            case "notifications":
+                return hasActiveNotifications();
+            case "status_icons":
+                return filteredStatusIconsBox != null
+                    && filteredStatusIconsBox.getVisibility() == View.VISIBLE
+                    && filteredStatusIconsBox.getChildCount() > 0;
+            case "wifi":
+                return customWifiView != null && customWifiView.getVisibility() == View.VISIBLE;
+            case "netspeed":
+                return widgets != null
+                    && !"none".equals(cfg.netspeedStyle) && !"default".equals(cfg.netspeedStyle)
+                    && widgets.netSpeedView.getVisibility() == View.VISIBLE
+                    && !isBlankText(widgets.netSpeedView);
+            case "temp_info":
+            case "device_info":
+                return cfg.tempInfoShow && widgets != null
+                    && widgets.tempInfoView.getVisibility() == View.VISIBLE
+                    && !isBlankText(widgets.tempInfoView);
+            case "power_info":
+                return cfg.powerInfoShow && widgets != null
+                    && widgets.powerInfoView.getVisibility() == View.VISIBLE
+                    && !isBlankText(widgets.powerInfoView);
+            case "weather":
+                return cfg.weatherShow && widgets != null
+                    && widgets.weatherView.getVisibility() == View.VISIBLE
+                    && !isBlankText(widgets.weatherView);
+            case "clock":
+                return cfg.clockShow && !(cfg.dualRowEnabled && cfg.clockSpan2Rows);
+            case "date":
+                return cfg.dateShow;
+            case "mobile":
+                return true;
+            case "battery":
+                return cfg.batteryShowIcon;
+            default:
+                return false;
+        }
+    }
+
+    private boolean isQuadrantEmptyForCollapse(List<String> slots) {
+        boolean notifOnly = "notif_only".equals(cfg.autoCollapseMode);
+        if (slots == null || slots.isEmpty()) {
+            return !notifOnly; // In "auto" mode empty quadrant collapses; in "notif_only" keep 2 rows unless notifications slot is here
+        }
+        boolean containsNotif = false;
+        for (String s : slots) {
+            if ("notifications".equals(s)) containsNotif = true;
+            if (isSlotVisuallyActive(s)) return false;
+        }
+        return !notifOnly || containsNotif;
+    }
+
+    private void syncAutoCollapse(boolean animate) {
+        if (!cfg.enabled || !cfg.dualRowEnabled) return;
+        if (!useColumnDualRow && !cfg.clockSpan2Rows) return;
+
+        int nextLeft = computeSideCollapseState(cfg.autoCollapseLeft, cfg.topLeft, cfg.bottomLeft);
+        int nextRight = computeSideCollapseState(cfg.autoCollapseRight, cfg.topRight, cfg.bottomRight);
+
+        boolean changed = false;
+        if (nextLeft != leftCollapseState) {
+            int prev = leftCollapseState;
+            leftCollapseState = nextLeft;
+            applySideCollapseVisuals(topLeftBox, bottomLeftBox, true, prev, nextLeft, animate);
+            changed = true;
+        }
+        if (nextRight != rightCollapseState) {
+            int prev = rightCollapseState;
+            rightCollapseState = nextRight;
+            applySideCollapseVisuals(topRightBox, bottomRightBox, false, prev, nextRight, animate);
+            changed = true;
+        }
+        if (changed) {
+            invalidateKeyguardMirror();
+        }
+    }
+
+    private int computeSideCollapseState(boolean enabled, List<String> topSlots, List<String> botSlots) {
+        if (!enabled) return 0;
+        boolean topEmpty = isQuadrantEmptyForCollapse(topSlots);
+        boolean botEmpty = isQuadrantEmptyForCollapse(botSlots);
+        if (botEmpty && !topEmpty) return 1; // Top fills 100% centered
+        if (topEmpty && !botEmpty) return 2; // Bottom fills 100% centered
+        return 0; // Both visible (or both empty) -> normal 2-row
+    }
+
+    private void applySideCollapseVisuals(
+            LinearLayout topBox, LinearLayout botBox,
+            boolean isLeft, int prevState, int newState, boolean allowAnim) {
+        if (topBox == null || botBox == null) return;
+
+        boolean doAnim = allowAnim && cfg.autoCollapseAnim && prevState != -1 && prevState != newState;
+        float sc = cfg.collapsedScale / 100f;
+        int r1M = dpInt((isLeft ? cfg.row1MarginLeft : cfg.row1MarginRight) * 0.5f);
+        int r2M = dpInt((isLeft ? cfg.row2MarginLeft : cfg.row2MarginRight) * 0.5f);
+        int colM = cfg.collapsedMargin >= 0 ? dpInt(cfg.collapsedMargin * 0.5f) : r1M;
+        int rGap = dpInt(cfg.rowGap * 0.5f);
+
+        topBox.animate().cancel();
+        botBox.animate().cancel();
+
+        if (newState == 1) {
+            // Collapse to single centered Top row
+            botBox.setVisibility(View.GONE);
+            topBox.setVisibility(View.VISIBLE);
+            topBox.setAlpha(1f);
+            updateRowBoxMargins(topBox, isLeft, useColumnDualRow ? colM : 0, 0);
+            topBox.setPivotX(isLeft ? 0f : topBox.getWidth());
+            topBox.setPivotY(topBox.getHeight() * 0.5f);
+            if (doAnim) {
+                topBox.setTranslationY(-dp(8f));
+                topBox.animate().translationY(0f).scaleX(sc).scaleY(sc)
+                    .setDuration(220L).setInterpolator(COLLAPSE_INTERP)
+                    .setUpdateListener(a -> invalidateKeyguardMirror()).start();
+            } else {
+                topBox.setTranslationY(0f);
+                topBox.setScaleX(sc);
+                topBox.setScaleY(sc);
+            }
+        } else if (newState == 2) {
+            // Collapse to single centered Bottom row
+            topBox.setVisibility(View.GONE);
+            botBox.setVisibility(View.VISIBLE);
+            botBox.setAlpha(1f);
+            updateRowBoxMargins(botBox, isLeft, useColumnDualRow ? colM : 0, 0);
+            botBox.setPivotX(isLeft ? 0f : botBox.getWidth());
+            botBox.setPivotY(botBox.getHeight() * 0.5f);
+            if (doAnim) {
+                botBox.setTranslationY(dp(8f));
+                botBox.animate().translationY(0f).scaleX(sc).scaleY(sc)
+                    .setDuration(220L).setInterpolator(COLLAPSE_INTERP)
+                    .setUpdateListener(a -> invalidateKeyguardMirror()).start();
+            } else {
+                botBox.setTranslationY(0f);
+                botBox.setScaleX(sc);
+                botBox.setScaleY(sc);
+            }
+        } else {
+            // Normal 2 rows
+            topBox.setVisibility(View.VISIBLE);
+            botBox.setVisibility(View.VISIBLE);
+            updateRowBoxMargins(topBox, isLeft, useColumnDualRow ? r1M : 0, 0);
+            updateRowBoxMargins(botBox, isLeft, useColumnDualRow ? r2M : 0, useColumnDualRow ? rGap : 0);
+            topBox.setPivotX(isLeft ? 0f : topBox.getWidth());
+            topBox.setPivotY(topBox.getHeight() * 0.5f);
+            botBox.setPivotX(isLeft ? 0f : botBox.getWidth());
+            botBox.setPivotY(botBox.getHeight() * 0.5f);
+
+            if (doAnim) {
+                if (prevState == 1) {
+                    topBox.setTranslationY(dp(8f));
+                    topBox.animate().translationY(0f).scaleX(1f).scaleY(1f)
+                        .setDuration(220L).setInterpolator(COLLAPSE_INTERP)
+                        .setUpdateListener(a -> invalidateKeyguardMirror()).start();
+                    botBox.setAlpha(0f);
+                    botBox.setScaleX(1f);
+                    botBox.setScaleY(1f);
+                    botBox.setTranslationY(dp(4f));
+                    botBox.animate().alpha(1f).translationY(0f)
+                        .setDuration(190L).setInterpolator(COLLAPSE_INTERP).start();
+                } else if (prevState == 2) {
+                    botBox.setTranslationY(-dp(8f));
+                    botBox.animate().translationY(0f).scaleX(1f).scaleY(1f)
+                        .setDuration(220L).setInterpolator(COLLAPSE_INTERP)
+                        .setUpdateListener(a -> invalidateKeyguardMirror()).start();
+                    topBox.setAlpha(0f);
+                    topBox.setScaleX(1f);
+                    topBox.setScaleY(1f);
+                    topBox.setTranslationY(-dp(4f));
+                    topBox.animate().alpha(1f).translationY(0f)
+                        .setDuration(190L).setInterpolator(COLLAPSE_INTERP).start();
+                }
+            } else {
+                topBox.setAlpha(1f);
+                topBox.setTranslationY(0f);
+                topBox.setScaleX(1f);
+                topBox.setScaleY(1f);
+                botBox.setAlpha(1f);
+                botBox.setTranslationY(0f);
+                botBox.setScaleX(1f);
+                botBox.setScaleY(1f);
+            }
+        }
+    }
+
+    private void updateRowBoxMargins(LinearLayout box, boolean isLeft, int horizMargin, int topMargin) {
+        if (!(box.getLayoutParams() instanceof LinearLayout.LayoutParams)) return;
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) box.getLayoutParams();
+        boolean changed = false;
+        if (isLeft) {
+            if (lp.getMarginStart() != horizMargin) { lp.setMarginStart(horizMargin); changed = true; }
+        } else {
+            if (lp.getMarginEnd() != horizMargin) { lp.setMarginEnd(horizMargin); changed = true; }
+        }
+        if (lp.topMargin != topMargin) { lp.topMargin = topMargin; changed = true; }
+        if (changed) box.setLayoutParams(lp);
     }
 
     private LinearLayout buildHorizontalRow(View leftBox, View rightBox, int camW, float leftW, float rightW, boolean includeCenter) {
@@ -1653,6 +2027,7 @@ public class StatusBarController {
             filteredStatusIconsBox.addView(iv, lp);
         }
         filteredStatusIconsBox.setVisibility(activeSources.isEmpty() ? View.GONE : View.VISIBLE);
+        syncAutoCollapse(true);
         invalidateKeyguardMirror();
     }
 

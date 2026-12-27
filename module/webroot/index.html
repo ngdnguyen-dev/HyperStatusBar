@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">2.5</span>
+        <span class="ver-pill">2.6</span>
       </div>
     </div>
     <div class="top-actions">
@@ -28,7 +28,10 @@
   <section class="sticky-preview-wrap">
     <div class="pv-header">
       <span class="pv-badge">● XEM TRƯỚC TRỰC TIẾP 1:1</span>
-      <span id="pvSubInfo" class="pv-subinfo">2 hàng • Sóng kép iOS</span>
+      <div class="pv-header-right">
+        <button id="btnPvNotif" class="pv-mini-btn" title="Bật/tắt giả lập thông báo để thử thu gọn 1 hàng">🔔 Có TB</button>
+        <span id="pvSubInfo" class="pv-subinfo">2 hàng • Sóng kép iOS</span>
+      </div>
     </div>
     <div id="liveSbShell" class="live-sb-shell dark">
       <canvas id="pvWeatherCanvas" class="pv-weather-canvas"></canvas>
@@ -95,6 +98,17 @@
           </label>
         </div>
         <div class="row-item">
+          <div class="item-icon">↕</div>
+          <div class="item-text">
+            <b>Tự thu gọn 1 hàng bên trái khi trống</b>
+            <small>Hết thông báo / dòng dưới trống tự gộp 1 hàng căn giữa; có lại tự tách 2 hàng (tuỳ chỉnh sâu trong Kích thước)</small>
+          </div>
+          <label class="switch">
+            <input type="checkbox" data-path="dualRow.autoCollapseLeft" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="row-item">
           <div class="item-icon">🔒</div>
           <div class="item-text">
             <b>Màn hình khoá dùng thanh tuỳ biến</b>
@@ -112,9 +126,9 @@
             <small>Ẩn thanh icon gốc nháy lên/xuống lúc vuốt Trung tâm điều khiển (vẫn giữ nguyên giao diện khi mở)</small>
           </div>
           <select data-path="dualRow.controlCenterBarMode">
-            <option value="smart">Thông minh (Bỏ hiệu ứng nhảy, giữ icon CC)</option>
-            <option value="hide_all">Ẩn toàn bộ thanh gốc khi vuốt</option>
-            <option value="hide_fake">Chỉ ẩn thanh bay giả mép trên</option>
+            <option value="smart">Thông minh (Gọn, giữ icon)</option>
+            <option value="hide_all">Ẩn toàn bộ khi vuốt</option>
+            <option value="hide_fake">Chỉ ẩn thanh bay trên</option>
             <option value="off">Mặc định hệ thống</option>
           </select>
         </div>
@@ -218,6 +232,53 @@
         <div class="slider-row">
           <div class="slider-top"><div class="item-icon sm">◧</div><span>Tỉ lệ chiều rộng Bên trái / Bên phải (%)</span><b class="val" data-val="dualRow.leftRatio">50</b></div>
           <input type="range" min="25" max="75" step="1" data-path="dualRow.leftRatio" />
+        </div>
+      </div>
+
+      <div class="group-title">Tự động thu gọn 1 ↔ 2 hàng thông minh</div>
+      <div class="group-card">
+        <div class="row-item">
+          <div class="item-icon sm">◧</div>
+          <div class="item-text">
+            <b>Tự thu gọn 1 hàng — Bên trái</b>
+            <small>Gộp bên trái thành 1 hàng căn giữa khi dòng trên/dưới trống (ví dụ 0 thông báo); có lại tự tách 2 hàng</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="dualRow.autoCollapseLeft" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">◨</div>
+          <div class="item-text">
+            <b>Tự thu gọn 1 hàng — Bên phải</b>
+            <small>Tự gộp bên phải thành 1 hàng khi dòng trên/dưới phải trống (hữu ích nếu để Thông báo hoặc mục tự ẩn ở bên phải)</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="dualRow.autoCollapseRight" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">⚡</div>
+          <div class="item-text">
+            <b>Điều kiện nhận diện dòng trống</b>
+            <small>"Tự động thông minh" hỗ trợ mọi mục ẩn/trống; "Chỉ khi hết thông báo" giữ cố định 2 hàng nếu bạn đổi sang widget khác</small>
+          </div>
+          <select data-path="dualRow.autoCollapseMode">
+            <option value="auto">Tự động thông minh (Mọi mục trống/ẩn)</option>
+            <option value="notif_only">Chỉ khi không có thông báo</option>
+          </select>
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">🔍</div><span>Phóng to nhẹ khi thu gọn 1 hàng (%)</span><b class="val" data-val="dualRow.collapsedScale">110</b></div>
+          <input type="range" min="100" max="135" step="2" data-path="dualRow.collapsedScale" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⇤</div><span>Lề ngang khi thu gọn 1 hàng (-1 = Theo lề Hàng 1)</span><b class="val" data-val="dualRow.collapsedMargin">Tự động</b></div>
+          <input type="range" min="-1" max="60" step="1" data-path="dualRow.collapsedMargin" />
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">✨</div>
+          <div class="item-text">
+            <b>Hiệu ứng trượt mượt 1 ↔ 2 hàng</b>
+            <small>Chuyển cảnh mượt 220ms khi thông báo xuất hiện hoặc biến mất</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="dualRow.autoCollapseAnim" /><span class="slider"></span></label>
         </div>
       </div>
 
