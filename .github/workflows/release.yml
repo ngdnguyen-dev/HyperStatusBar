@@ -77,6 +77,7 @@ jobs:
 
           mkdir -p build/stage/zygisk build/stage/webroot build/stage/META-INF/com/google/android
           cp module/module.prop module/config.default.json module/customize.sh module/service.sh module/action.sh module/uninstall.sh build/stage/
+          [ -f LICENSE ] && cp LICENSE build/stage/LICENSE
           cp module/webroot/* build/stage/webroot/
           cp build/native-arm64/libhyperstatusbar.so build/stage/zygisk/arm64-v8a.so
           cp build/dex/hyperstatusbar.dex build/stage/hyperstatusbar.dex

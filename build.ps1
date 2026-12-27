@@ -42,6 +42,7 @@ Copy-Item "$root\module\customize.sh" "$stage\customize.sh"
 Copy-Item "$root\module\service.sh" "$stage\service.sh"
 Copy-Item "$root\module\action.sh" "$stage\action.sh"
 Copy-Item "$root\module\uninstall.sh" "$stage\uninstall.sh"
+if (Test-Path "$root\LICENSE") { Copy-Item "$root\LICENSE" "$stage\LICENSE" }
 Copy-Item "$root\module\webroot\*" "$stage\webroot\"
 Copy-Item "$nativeBuild\libhyperstatusbar.so" "$stage\zygisk\arm64-v8a.so"
 Copy-Item "$dexDir\hyperstatusbar.dex" "$stage\hyperstatusbar.dex"

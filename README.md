@@ -1,5 +1,7 @@
 # ⚡ HyperStatusBar (KernelSU / Zygisk — Không cần LSPosed)
 
+![License](https://img.shields.io/badge/License-All%20Rights%20Reserved-red?style=flat-square)
+
 Module **KernelSU + Zygisk** tuỳ biến toàn diện thanh trạng thái cho **HyperOS / MIUI** mà **không cần cài LSPosed**, đi kèm **WebUI 100% tiếng Việt** với khung xem trước 1:1 trực tiếp và hỗ trợ **cập nhật trực tiếp ngay trong KernelSU Manager**.
 
 ## Tính năng nổi bật
@@ -37,3 +39,12 @@ git tag v2.5.1
 git push origin main --tags
 ```
 Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) sẽ tự động biên dịch `.so` + `.dex`, đóng gói `.zip`, tạo GitHub Release và cập nhật `update.json` để KernelSU Manager nhận bản cập nhật ngay lập tức.
+
+## Bản quyền & Giấy phép (License)
+**Copyright © 2026 ngdnguyen-dev. All Rights Reserved.**
+
+Dự án được phát hành theo **[Giấy phép độc quyền — Bảo lưu mọi quyền (Proprietary / All Rights Reserved)](./LICENSE)**:
+- **Được phép**: Tải trực tiếp bản phát hành chính thức từ mục [Releases](https://github.com/ngdnguyen-dev/HyperStatusBar/releases) để sử dụng cá nhân, phi thương mại.
+- **Nghiêm cấm** (khi chưa có sự đồng ý bằng văn bản từ tác giả): Sao chép mã nguồn/tài nguyên, chỉnh sửa, đổi tên (rebrand), tạo bản phái sinh, phân phối/đăng tải lại ở nơi khác, tích hợp vào ROM/module khác hoặc sử dụng cho mọi mục đích thương mại.
+
+Xem chi tiết toàn văn điều khoản tại [LICENSE](./LICENSE).

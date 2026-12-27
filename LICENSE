@@ -1,0 +1,87 @@
+PROPRIETARY LICENSE — ALL RIGHTS RESERVED
+GIẤY PHÉP ĐỘC QUYỀN — BẢO LƯU MỌI QUYỀN
+
+Copyright (c) 2026 ngdnguyen-dev
+Project: HyperStatusBar (https://github.com/ngdnguyen-dev/HyperStatusBar)
+
+================================================================================
+ENGLISH
+================================================================================
+
+All rights reserved.
+
+This software, including all source code, compiled binaries (.so, .dex, .zip),
+WebUI assets, shaders/procedural graphics algorithms, configuration templates,
+and documentation ("the Software"), is the exclusive intellectual property of
+ngdnguyen-dev ("the Author").
+
+1. LIMITED PERSONAL USE ONLY
+   You are solely permitted to download official unmodified releases published
+   directly by the Author on GitHub Releases and install/use them on your own
+   personal Android device for strictly personal, non-commercial use.
+
+2. STRICTLY PROHIBITED ACTIONS
+   Without prior explicit written permission from the Author, you may NOT:
+   - Copy, duplicate, mirror, or reuse any portion of the source code, assets,
+     UI design, or compiled binaries in any other project or repository.
+   - Modify, adapt, patch, decompile, reverse engineer, rebrand, or create
+     derivative works based on the Software.
+   - Redistribute, re-upload, publish, share, bundle into custom ROMs/modules,
+     or host the Software (modified or unmodified) on any third-party website,
+     Telegram channel/group, Magisk/KernelSU repository, or file-sharing service.
+   - Use the Software, in whole or in part, for any commercial purpose,
+     including selling, monetizing, ad-wrapping, paid services, or inclusion
+     in commercial products.
+   - Remove, obscure, or alter any copyright notice, author attribution, or
+     this license notice.
+
+3. NO LICENSE GRANTED
+   No open-source license (such as MIT, Apache, GPL, BSD, or Creative Commons)
+   is granted. Viewing public source code on GitHub does NOT grant any right
+   to copy, fork for redistribution, modify, or use the code.
+
+4. DISCLAIMER OF WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR
+   OTHER LIABILITY ARISING FROM THE USE OF THE SOFTWARE.
+
+================================================================================
+TIẾNG VIỆT
+================================================================================
+
+Bảo lưu mọi quyền (All Rights Reserved).
+
+Phần mềm này — bao gồm toàn bộ mã nguồn, tệp biên dịch (.so, .dex, .zip), giao
+diện WebUI, thuật toán đồ hoạ/hiệu ứng, tệp cấu hình và tài liệu ("Phần mềm") —
+là tài sản trí tuệ độc quyền của tác giả ngdnguyen-dev ("Tác giả").
+
+1. PHẠM VI ĐƯỢC PHÉP (CHỈ SỬ DỤNG CÁ NHÂN)
+   Người dùng chỉ được phép tải trực tiếp các bản phát hành chính thức nguyên
+   bản do Tác giả đăng tại GitHub Releases và cài đặt trên thiết bị Android của
+   chính mình cho mục đích sử dụng cá nhân, phi thương mại.
+
+2. CÁC HÀNH VI BỊ NGHIÊM CẤM TUYỆT ĐỐI
+   Nếu không có sự đồng ý rõ ràng bằng văn bản từ Tác giả, nghiêm cấm mọi hành
+   vi sau:
+   - Sao chép, nhân bản, trích xuất hoặc tái sử dụng toàn bộ hay một phần mã
+     nguồn, tài nguyên, giao diện WebUI, tệp nhị phân sang bất kỳ dự án hoặc
+     kho lưu trữ nào khác.
+   - Chỉnh sửa, vá lỗi, dịch ngược, đổi tên thương hiệu (rebrand), đóng gói lại
+     hoặc tạo ra bất kỳ sản phẩm phái sinh nào từ Phần mềm.
+   - Phân phối lại, đăng tải lại, chia sẻ tệp cài đặt (nguyên bản hoặc đã sửa)
+     lên website, kênh/nhóm Telegram, kho module khác hoặc tích hợp vào ROM tuỳ
+     biến.
+   - Sử dụng Phần mềm (toàn bộ hoặc một phần) cho mục đích thương mại, mua bán,
+     thu phí, gắn link quảng cáo kiếm tiền hoặc tích hợp vào sản phẩm thương mại.
+   - Xoá, che giấu hoặc thay đổi thông tin bản quyền, tên tác giả hay tệp giấy
+     phép này.
+
+3. KHÔNG CẤP PHÉP MÃ NGUỒN MỞ
+   Dự án KHÔNG áp dụng bất kỳ giấy phép mã nguồn mở nào (MIT, GPL, Apache...).
+   Việc mã nguồn có thể xem được trên GitHub không đồng nghĩa với việc cho phép
+   sao chép, chỉnh sửa hay phân phối lại.
+
+4. MIỄN TRỪ TRÁCH NHIỆM
+   Phần mềm được cung cấp theo nguyên trạng ("AS IS"), không kèm bất kỳ bảo đảm
+   nào. Tác giả không chịu trách nhiệm đối với mọi thiệt hại phát sinh trong
+   quá trình sử dụng.
