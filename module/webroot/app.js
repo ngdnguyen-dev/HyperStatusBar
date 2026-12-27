@@ -211,10 +211,14 @@ function toArgbHex(a, r, g, b) {
   return "#" + h(a) + h(r) + h(g) + h(b);
 }
 
-function scheduleLiveSync(silent = true) {
+function scheduleLiveSync(silent = true, demoClock = false, delayMs = 90) {
   renderLivePreview();
   clearTimeout(autoSaveTimer);
-  autoSaveTimer = setTimeout(() => saveAndApply(silent), 150);
+  if (delayMs <= 0) {
+    saveAndApply(silent, demoClock);
+  } else {
+    autoSaveTimer = setTimeout(() => saveAndApply(silent, demoClock), delayMs);
+  }
 }
 
 async function saveAndApply(silent = false, demoClock = false) {
@@ -1128,7 +1132,7 @@ function bindAll() {
 
   document.getElementById("masterEnabled").onchange = (e) => {
     cfg.enabled = e.target.checked;
-    scheduleLiveSync(true);
+    scheduleLiveSync(true, false, 0);
   };
 
   document.querySelectorAll("[data-path]").forEach((el) => {
@@ -1146,7 +1150,9 @@ function bindAll() {
       document.querySelectorAll(`[data-val="${p}"]`).forEach((valEl) => {
         valEl.textContent = (p === "dualRow.collapsedMargin" && Number(val) < 0) ? "Tự động" : val;
       });
-      scheduleLiveSync(true);
+      const isSliderOrText = (el.type === "range" || el.type === "text");
+      const demoClock = (p === "clock.digitsAnim");
+      scheduleLiveSync(true, demoClock, isSliderOrText ? 90 : 0);
     });
   });
 
@@ -1200,7 +1206,7 @@ function bindAll() {
   });
   document.getElementById("btnRestartUI").onclick = async () => {
     await saveAndApply(true);
-    await ksuExec("pkill -f com.android.systemui");
+    await ksuExec("PID=$(pidof com.android.systemui); [ -n \"$PID\" ] && kill -9 $PID");
     showToast("Đang khởi động lại SystemUI...");
   };
 
@@ -1265,7 +1271,7 @@ function bindAll() {
     showToast("Đã khôi phục DPI gốc của máy");
   };
 
-  document.getElementById("btnPwrSysUI").onclick = () => ksuExec("pkill -f com.android.systemui");
+  document.getElementById("btnPwrSysUI").onclick = () => ksuExec("PID=$(pidof com.android.systemui); [ -n \"$PID\" ] && kill -9 $PID");
   document.getElementById("btnPwrReboot").onclick = () => ksuExec("svc power reboot");
   document.getElementById("btnPwrRecovery").onclick = () => ksuExec("svc power reboot recovery");
   document.getElementById("btnPwrFastboot").onclick = () => ksuExec("svc power reboot bootloader");

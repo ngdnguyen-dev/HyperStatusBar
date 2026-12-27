@@ -2084,7 +2084,7 @@ public class StatusBarController {
             if (inner instanceof ViewGroup) childCount = ((ViewGroup) inner).getChildCount();
         }
         String sig = cfg.notifSize + "|" + cfg.notifScale + "|" + cfg.notifOffsetY
-            + "|" + cfg.notifColored + "|" + cfg.notifColor + "|" + childCount;
+            + "|" + cfg.notifColored + "|" + cfg.notifColor + "|" + cfg.notifReverseOrder + "|" + childCount;
         if (sig.equals(lastNotifStyleSig)) return;
         lastNotifStyleSig = sig;
 
@@ -2093,8 +2093,22 @@ public class StatusBarController {
         stockNotifArea.setScaleY(sc);
         stockNotifArea.setPivotX(0f);
         stockNotifArea.setTranslationY(dp(cfg.notifOffsetY * 0.5f));
+        stockNotifArea.setLayoutDirection(cfg.notifReverseOrder ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         if (cfg.notifColor != 0 && !cfg.notifColored) {
             tintRecursive(stockNotifArea, cfg.notifColor);
+        } else {
+            clearTintRecursive(stockNotifArea);
+        }
+    }
+
+    private void clearTintRecursive(View v) {
+        if (v instanceof ImageView) {
+            ((ImageView) v).clearColorFilter();
+        } else if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                clearTintRecursive(vg.getChildAt(i));
+            }
         }
     }
 
@@ -2238,6 +2252,9 @@ public class StatusBarController {
                 else origParent.addView(v, safeIdx);
                 v.setScaleX(1f);
                 v.setScaleY(1f);
+                v.setTranslationY(0f);
+                v.setLayoutDirection(View.LAYOUT_DIRECTION_INHERIT);
+                clearTintRecursive(v);
             }
         }
         if (statusBarContents != null) {

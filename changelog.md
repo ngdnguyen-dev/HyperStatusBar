@@ -1,5 +1,14 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v2.6.1 (2026-12-27)
+### 100% chỉnh là ăn ngay không cần khởi động lại SystemUI
+- **Áp dụng tức thì `0ms`** cho mọi công tắc, chọn kiểu, chọn màu, kéo thả bố cục (và `90ms` mượt mà khi kéo thanh trượt) qua Broadcast `config_b64` xuyên SELinux Enforcing.
+- **Sửa nạp nóng cho Biểu tượng thông báo**: Bật/tắt chế độ *Biểu tượng có màu gốc* tự động xoá lớp màu phủ ngay lập tức (`clearColorFilter`), và *Đảo thứ tự thông báo* (`RTL/LTR`) ăn ngay không cần khởi động lại SystemUI.
+- **Chạy thử trực tiếp hiệu ứng đồng hồ lật số** ngay trên thanh trạng thái thật khi đổi kiểu hiệu ứng trong WebUI.
+- **Chống cache WebView** (`style.css?v=261`, `app.js?v=261`) để KernelSU WebUI luôn tải ngay giao diện & script mới nhất sau khi cập nhật.
+
+---
+
 ## v2.6.0 (2026-12-27)
 ### Tự động thu gọn 1 ↔ 2 hàng thông minh
 - **Kiến trúc cột độc lập Trái / Phải**: Cho phép bên trái (và/hoặc bên phải) tự gộp thành **1 hàng căn giữa** khi dòng trên hoặc dòng dưới trống (ví dụ khi không có thông báo), rồi tự động tách lại **2 hàng** ngay lập tức (`~16ms` qua `OnHierarchyChangeListener`) khi thông báo mới đến — trong khi phía đối diện vẫn giữ nguyên bố cục 2 hàng ổn định.
