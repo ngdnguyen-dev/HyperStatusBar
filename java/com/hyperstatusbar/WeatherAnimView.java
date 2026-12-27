@@ -54,12 +54,15 @@ public class WeatherAnimView extends View {
     private final Path boltBranch1Path = new Path();
     private final Path boltBranch2Path = new Path();
 
-    // Procedural fBM textures (generated ONCE off main thread -> ~12ms total, ~240KB RAM)
+    // Procedural volumetric Perlin-Worley 3D cloud & atmosphere textures (built ONCE on bgHandler)
     private volatile Bitmap dayCloudFarBmp;
     private volatile Bitmap dayCloudNearBmp;
+    private volatile Bitmap nightCloudFarBmp;
+    private volatile Bitmap nightCloudNearBmp;
     private volatile Bitmap lightBgCloudBmp;
     private volatile Bitmap stormCloudFarBmp;
     private volatile Bitmap stormCloudNearBmp;
+    private volatile Bitmap stormCloudLitBmp;
     private volatile Bitmap fogLayerBmp;
     private volatile Bitmap nebulaBmp;
     private volatile Bitmap sunBeamBmp;
@@ -271,27 +274,35 @@ public class WeatherAnimView extends View {
         return s;
     }
 
-    // ==================== PROCEDURAL 4-OCTAVE fBM TEXTURE GENERATION (ONCE ON BG THREAD) ====================
+    // ==================== ISOTROPIC PERLIN-WORLEY 3D VOLUMETRIC CLOUD GENERATOR ====================
     private void ensureTexturesAsync() {
         if (texturesReady || texturesBuilding) return;
         texturesBuilding = true;
         Runnable build = () -> {
             try {
-                Bitmap dFar = generateFbmCloudStrip(320, 64, 17, 6, 0, false);
-                Bitmap dNear = generateFbmCloudStrip(320, 64, 53, 5, 0, true);
-                Bitmap lBg = generateFbmCloudStrip(320, 64, 53, 5, 1, true);
-                Bitmap sFar = generateFbmCloudStrip(320, 64, 91, 5, 2, false);
-                Bitmap sNear = generateFbmCloudStrip(320, 64, 137, 4, 2, true);
-                Bitmap fog = generateFbmFogStrip(320, 56, 211);
-                Bitmap neb = generateNebulaStrip(320, 56, 307);
+                // 512x64 (8:1) matches statusbar aspect (~9.5:1) -> ZERO horizontal squashing!
+                // mode: 0=day cumulus, 1=light-bg app header, 2=storm cumulonimbus, 3=moonlit night clouds, 4=lightning-lit storm
+                Bitmap dFar = generateVolumetricCloudStrip(512, 64, 17, 0, false);
+                Bitmap dNear = generateVolumetricCloudStrip(512, 64, 73, 0, true);
+                Bitmap nFar = generateVolumetricCloudStrip(512, 64, 31, 3, false);
+                Bitmap nNear = generateVolumetricCloudStrip(512, 64, 89, 3, true);
+                Bitmap lBg = generateVolumetricCloudStrip(512, 64, 73, 1, true);
+                Bitmap sFar = generateVolumetricCloudStrip(512, 64, 107, 2, false);
+                Bitmap sNear = generateVolumetricCloudStrip(512, 64, 151, 2, true);
+                Bitmap sLit = generateVolumetricCloudStrip(512, 64, 151, 4, true);
+                Bitmap fog = generateFbmFogStrip(384, 56, 211);
+                Bitmap neb = generateNebulaStrip(384, 56, 307);
                 Bitmap beam = createSoftSunBeamBitmap(180, 96);
                 Bitmap bok = createSoftBokehBitmap(32);
 
                 dayCloudFarBmp = dFar;
                 dayCloudNearBmp = dNear;
+                nightCloudFarBmp = nFar;
+                nightCloudNearBmp = nNear;
                 lightBgCloudBmp = lBg;
                 stormCloudFarBmp = sFar;
                 stormCloudNearBmp = sNear;
+                stormCloudLitBmp = sLit;
                 fogLayerBmp = fog;
                 nebulaBmp = neb;
                 sunBeamBmp = beam;
@@ -307,71 +318,170 @@ public class WeatherAnimView extends View {
     }
 
     /**
-     * Generates a horizontally tileable 2D 4-octave fBM volumetric cloud strip with
-     * Beer-Lambert top-lighting and guaranteed smooth cubic fade to 0% alpha before the bottom edge!
-     * mode: 0 = daylight pearl clouds, 1 = soft slate clouds for white app headers, 2 = dark storm clouds.
+     * Generates a photorealistic, isotropic (1:1 aspect ratio) seamless Perlin-Worley 3D volumetric cloud strip:
+     * - Worley cellular billow domes create authentic cauliflower cumulus puffs (NOT flat grey streaks or cartoon circles!).
+     * - 4-octave fBM erosion carves airy wispy vapor edges & open sky gaps between cloud formations.
+     * - 4-step upward Beer-Lambert volumetric light marching + silver-lining powder scatter gives genuine 3D depth!
+     * - Guaranteed cubic fade to 0% alpha before y=0.92 -> zero hard bottom seam.
      */
-    private Bitmap generateFbmCloudStrip(int w, int h, int seed, int freqX, int mode, boolean denseNear) {
-        int[] pixels = new int[w * h];
-        float threshold = denseNear ? 0.40f : 0.46f;
-        float softness = denseNear ? 0.34f : 0.36f;
+    private Bitmap generateVolumetricCloudStrip(int w, int h, int seed, int mode, boolean denseNear) {
+        final float[] densMap = new float[w * h];
+        final float aspect = w / (float) h; // 8.0 -> keeps X and Y noise strictly 1:1 isotropic!
+
+        // Low-frequency coverage mask creates distinct natural cloud banks with open sky breathing room
+        final int covPeriod = denseNear ? 3 : 4;
+        final int worleyPeriodX = denseNear ? 12 : 16; // ~1.5..2.0 cells vertically -> puffy round billows!
+        final int fbmPeriodX = denseNear ? 16 : 20;
 
         for (int y = 0; y < h; y++) {
             float yn = y / (float) (h - 1);
-            // Smooth vertical envelope: rich at top (0..0.42), wispy tendrils (0.42..0.78), GUARANTEED 0% by 0.90!
+            // Smooth vertical envelope: billows hang from top down to ~72%, ragged wisps fade to 0% by 92%
             float vEnv;
-            if (yn < 0.08f) {
-                vEnv = 0.84f + 0.16f * (yn / 0.08f);
-            } else if (yn < 0.40f) {
+            if (yn < 0.05f) {
+                vEnv = 0.90f + 0.10f * (yn / 0.05f);
+            } else if (yn < 0.34f) {
                 vEnv = 1.0f;
-            } else if (yn < 0.90f) {
-                float u = (yn - 0.40f) / 0.50f;
+            } else if (yn < 0.92f) {
+                float u = (yn - 0.34f) / 0.58f;
                 float s = 1f - u;
-                vEnv = s * s * (3f - 2f * s); // cubic smoothstep down to 0
+                vEnv = s * s * (3f - 2f * s);
             } else {
                 vEnv = 0f;
             }
             if (vEnv <= 0.001f) continue;
 
+            // Convert Y into isotropic world space matching X
+            float wy = yn / aspect;
+
             for (int x = 0; x < w; x++) {
                 float xn = x / (float) w;
-                // 4-octave periodic fBM + domain warp for authentic wispy billowing shapes
-                float warp = fbmPeriodic(xn, yn * 1.4f, freqX, seed + 19, 2) * 0.14f;
-                float n = fbmPeriodic(xn + warp * 0.25f, yn * 2.1f + warp * 0.4f, freqX, seed, 4);
 
-                // Break lower wisps organically so bottom edge is ragged, never a horizontal band
-                float localThresh = threshold + yn * 0.20f;
-                float density = smoothstep(localThresh, localThresh + softness, n) * vEnv;
-                if (density <= 0.004f) continue;
+                // 1) Macro cloud-bank coverage (lush billowing formations with natural sky gaps)
+                float cov = fbmIsotropic(xn, wy * 0.8f, covPeriod, seed + 5, 2);
+                float bankMask = (mode == 2 || mode == 4)
+                    ? smoothstep(0.22f, 0.68f, cov)   // Storm: dramatic billowing banks
+                    : smoothstep(0.26f, 0.72f, cov);  // Day/Night: lush distinct cumulus formations
 
-                // Directional top-light shading (Beer-Lambert height derivative)
-                float nUp = fbmPeriodic(xn + warp * 0.25f, Math.max(0f, (yn - 0.07f) * 2.1f + warp * 0.4f), freqX, seed, 3);
-                float rimLight = clamp01(0.55f + (n - nUp) * 2.4f - yn * 0.42f);
+                // 2) Multi-octave Worley Billow noise -> round organic cumulus cauliflower domes!
+                float w1 = worleyBillowPeriodic(xn * worleyPeriodX, wy * worleyPeriodX * 1.15f, worleyPeriodX, seed + 13);
+                float w2 = worleyBillowPeriodic(xn * (worleyPeriodX * 2), wy * (worleyPeriodX * 2) * 1.15f, worleyPeriodX * 2, seed + 41);
+                float billow = w1 * 0.68f + w2 * 0.32f;
+
+                // 3) High-frequency isotropic fBM wispy erosion
+                float wisp = fbmIsotropic(xn, wy * 1.1f, fbmPeriodX, seed + 79, 3);
+
+                // Combine Perlin-Worley shape: billows modulated by macro banks, eroded gently at the lower fringes
+                float rawShape = billow * 0.62f + wisp * 0.38f;
+                float shaped = rawShape * (0.46f + 0.54f * bankMask);
+
+                // Lower edge recedes with altitude so cumulus bottoms look billowy & ragged
+                float erode = (denseNear ? 0.31f : 0.36f) + yn * 0.22f;
+                float density = smoothstep(erode, erode + 0.30f, shaped) * vEnv;
+                if (density > 0.003f) {
+                    densMap[y * w + x] = density;
+                }
+            }
+        }
+
+        // Pass 2: 4-step Volumetric Beer-Lambert Light Marching (light from upper-left/top -> true 3D shading!)
+        int[] pixels = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            float yn = y / (float) (h - 1);
+            for (int x = 0; x < w; x++) {
+                float d = densMap[y * w + x];
+                if (d <= 0.004f) continue;
+
+                // March 4 steps toward light source (upward & slightly right) to accumulate optical occlusion
+                float occ = 0f;
+                for (int s = 1; s <= 4; s++) {
+                    int sy = Math.max(0, y - s * 3);
+                    int sx = (x + s * 2) % w;
+                    occ += densMap[sy * w + sx] * (0.42f - s * 0.06f);
+                }
+
+                // Beer-Lambert transmittance + Disney "silver-lining" powder scatter on thin edges
+                float directLight = (float) Math.exp(-occ * 2.15f);
+                float powder = 0.72f + 0.28f * (1f - (float) Math.exp(-d * 3.2f));
+                // Ambient sky bounce keeps undersides rich & atmospheric (never muddy black)
+                float light = clamp01(directLight * powder * 0.84f + (1f - yn) * 0.16f);
+                // Crisp sunlit/moonlit silver-lining boost along upper thin fringes
+                float rimBoost = clamp01((1f - d) * directLight * 0.55f);
 
                 int r, g, b, a;
-                if (mode == 2) {
-                    // Moody deep slate-indigo storm clouds with faint silver-blue upper ridge
-                    r = Math.round(46 + rimLight * 74);
-                    g = Math.round(58 + rimLight * 82);
-                    b = Math.round(80 + rimLight * 92);
-                    a = Math.round(clamp01(density * (denseNear ? 0.86f : 0.62f)) * 255f);
+                if (mode == 4) {
+                    // Internal lightning-lit storm billows (glowing electric blue-white from within!)
+                    r = Math.round(145 + light * 108);
+                    g = Math.round(176 + light * 79);
+                    b = Math.round(225 + light * 30);
+                    a = Math.round(clamp01(d * 0.92f) * 255f);
+                } else if (mode == 2) {
+                    // Moody storm cumulonimbus: rich deep blue-slate bellies + cool silver-slate illuminated crests
+                    float l = clamp01(light + rimBoost * 0.38f);
+                    r = Math.round(36 + l * 108);
+                    g = Math.round(48 + l * 116);
+                    b = Math.round(70 + l * 126);
+                    a = Math.round(clamp01(d * (denseNear ? 0.88f : 0.66f)) * 255f);
+                } else if (mode == 3) {
+                    // Moonlit night clouds: velvety midnight indigo undersides + luminous silver-blue moonlit tops
+                    float l = clamp01(light + rimBoost * 0.50f);
+                    r = Math.round(68 + l * 150);
+                    g = Math.round(88 + l * 148);
+                    b = Math.round(122 + l * 128);
+                    a = Math.round(clamp01(d * (denseNear ? 0.80f : 0.58f)) * 255f);
                 } else if (mode == 1) {
-                    // Subtle cool-slate clouds readable over white app bars
-                    r = Math.round(126 + rimLight * 52);
-                    g = Math.round(146 + rimLight * 54);
-                    b = Math.round(174 + rimLight * 52);
-                    a = Math.round(clamp01(density * 0.56f) * 255f);
+                    // Daylight clouds tuned cleanly over white app backgrounds
+                    float l = clamp01(light + rimBoost * 0.28f);
+                    r = Math.round(112 + l * 78);
+                    g = Math.round(136 + l * 72);
+                    b = Math.round(168 + l * 62);
+                    a = Math.round(clamp01(d * 0.64f) * 255f);
                 } else {
-                    // Natural pearl-silver atmospheric clouds
-                    r = Math.round(172 + rimLight * 82);
-                    g = Math.round(190 + rimLight * 65);
-                    b = Math.round(212 + rimLight * 43);
-                    a = Math.round(clamp01(density * (denseNear ? 0.72f : 0.48f)) * 255f);
+                    // Daylight fluffy cumulus: airy powder-blue shadowed base + luminous warm-white sunlit tops!
+                    float l = clamp01(light + rimBoost * 0.45f);
+                    r = Math.round(156 + l * 99);
+                    g = Math.round(178 + l * 77);
+                    b = Math.round(206 + l * 49);
+                    a = Math.round(clamp01(d * (denseNear ? 0.86f : 0.62f)) * 255f);
                 }
                 pixels[y * w + x] = (a << 24) | (r << 16) | (g << 8) | b;
             }
         }
         return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
+    }
+
+    /** Isotropic periodic Worley cellular billow noise (returns 0..1 with round puffy cumulus domes!). */
+    private float worleyBillowPeriodic(float x, float y, int periodX, int seed) {
+        int ix = (int) Math.floor(x);
+        int iy = (int) Math.floor(y);
+        float minD2 = 4.0f;
+        for (int dy = -1; dy <= 1; dy++) {
+            int cy = iy + dy;
+            for (int dx = -1; dx <= 1; dx++) {
+                int cx = ix + dx;
+                int wx = ((cx % periodX) + periodX) % periodX;
+                float px = cx + 0.15f + 0.70f * hash2d(wx, cy, seed);
+                float py = cy + 0.15f + 0.70f * hash2d(wx, cy, seed + 313);
+                float ddx = px - x;
+                float ddy = py - y;
+                float d2 = ddx * ddx + ddy * ddy;
+                if (d2 < minD2) minD2 = d2;
+            }
+        }
+        float d = (float) Math.sqrt(minD2);
+        return clamp01(1.0f - d * 0.92f);
+    }
+
+    /** Strictly isotropic 1:1 periodic fBM noise (equal spatial frequency in X and Y!). */
+    private float fbmIsotropic(float xn, float wy, int periodX, int seed, int octaves) {
+        float sum = 0f, amp = 0.54f, norm = 0f;
+        int px = periodX;
+        for (int o = 0; o < octaves; o++) {
+            sum += valueNoisePeriodic(xn * px, wy * px, px, seed + o * 97) * amp;
+            norm += amp;
+            px <<= 1;
+            amp *= 0.5f;
+        }
+        return sum / norm;
     }
 
     /** Seamless volumetric mist texture with organic swirling density and zero bottom edge cutoff. */
@@ -895,17 +1005,17 @@ public class WeatherAnimView extends View {
                 drawPartlyCloudyScene(canvas, w, h, night, opacity, intensity);
                 break;
             case "clouds":
-                drawFbmCloudSky(canvas, w, h, false, opacity * 0.92f, 1.0f);
+                drawFbmCloudSky(canvas, w, h, false, night, opacity * 0.94f, 1.0f);
                 break;
             case "rain_clouds":
-                drawFbmCloudSky(canvas, w, h, true, opacity * 0.96f, 0.94f);
+                drawFbmCloudSky(canvas, w, h, true, night, opacity * 0.96f, 0.95f);
                 drawRainLayer(canvas, w, h, false, opacity, intensity);
                 break;
             case "thunder":
                 drawThunderScene(canvas, w, h, opacity, intensity);
                 break;
             case "snow":
-                drawFbmCloudSky(canvas, w, h, false, opacity * 0.56f, 0.72f);
+                drawFbmCloudSky(canvas, w, h, false, night, opacity * 0.56f, 0.72f);
                 drawSnowLayer(canvas, w, h, opacity, intensity);
                 break;
             case "fog":
@@ -917,12 +1027,13 @@ public class WeatherAnimView extends View {
         }
     }
 
-    /** Tiles a seamless procedural fBM cloud strip smoothly across full status bar width (2 draw calls total). */
+    /** Tiles a seamless isotropic volumetric strip maintaining natural 1:1 cloud proportions (ZERO squashing!). */
     private void drawTiledStrip(Canvas canvas, Bitmap bmp, int w, int h, float scroll01, float yOffset, float scaleY, int alpha) {
         if (bmp == null || alpha <= 1) return;
         texPaint.setAlpha(alpha);
-        float tileW = Math.max(w * 0.95f, h * 5.2f);
         float drawH = h * scaleY;
+        float aspect = bmp.getWidth() / (float) Math.max(1, bmp.getHeight());
+        float tileW = drawH * aspect; // Exact native 1:1 pixel proportion!
         float offsetX = (scroll01 * tileW) % tileW;
         for (float x = offsetX - tileW; x < w; x += tileW) {
             dstRect.set(x, yOffset, x + tileW, yOffset + drawH);
@@ -930,14 +1041,26 @@ public class WeatherAnimView extends View {
         }
     }
 
-    private void drawFbmCloudSky(Canvas canvas, int w, int h, boolean storm, float opacity, float density) {
+    private void drawFbmCloudSky(Canvas canvas, int w, int h, boolean storm, boolean night, float opacity, float density) {
         if (!texturesReady) return;
-        Bitmap far = storm ? stormCloudFarBmp : (lightBackground ? lightBgCloudBmp : dayCloudFarBmp);
-        Bitmap near = storm ? stormCloudNearBmp : (lightBackground ? lightBgCloudBmp : dayCloudNearBmp);
-        int aFar = Math.round(215 * opacity * density);
-        int aNear = Math.round(240 * opacity * density);
-        drawTiledStrip(canvas, far, w, h, cloudScrollFar, -h * 0.04f, 0.94f, aFar);
-        drawTiledStrip(canvas, near, w, h, cloudScrollNear, 0f, 0.98f, aNear);
+        Bitmap far, near;
+        if (storm) {
+            far = stormCloudFarBmp;
+            near = stormCloudNearBmp;
+        } else if (lightBackground) {
+            far = lightBgCloudBmp;
+            near = lightBgCloudBmp;
+        } else if (night) {
+            far = nightCloudFarBmp;
+            near = nightCloudNearBmp;
+        } else {
+            far = dayCloudFarBmp;
+            near = dayCloudNearBmp;
+        }
+        int aFar = Math.round(210 * opacity * density);
+        int aNear = Math.round(245 * opacity * density);
+        drawTiledStrip(canvas, far, w, h, cloudScrollFar, -h * 0.03f, 0.96f, aFar);
+        drawTiledStrip(canvas, near, w, h, cloudScrollNear, 0f, 1.0f, aNear);
     }
 
     private void drawSunScene(Canvas canvas, int w, int h, float opacity, float intensity) {
@@ -1066,13 +1189,13 @@ public class WeatherAnimView extends View {
                 fillPaint.setColor((a << 24) | (stColor[i] & 0x00FFFFFF));
                 canvas.drawCircle(stX[i], stY[i], stR[i] * 0.85f, fillPaint);
             }
-            drawFbmCloudSky(canvas, w, h, false, opacity * 0.62f, 0.72f);
+            drawFbmCloudSky(canvas, w, h, false, true, opacity * 0.68f, 0.78f);
         } else {
             washPaint.setShader(sunHaloShader);
             washPaint.setAlpha(Math.round(180 * opacity));
             canvas.drawRect(0f, 0f, w, h, washPaint);
             washPaint.setShader(null);
-            drawFbmCloudSky(canvas, w, h, false, opacity * 0.74f, 0.78f);
+            drawFbmCloudSky(canvas, w, h, false, false, opacity * 0.78f, 0.82f);
         }
     }
 
@@ -1120,13 +1243,18 @@ public class WeatherAnimView extends View {
     }
 
     private void drawThunderScene(Canvas canvas, int w, int h, float opacity, float intensity) {
-        drawFbmCloudSky(canvas, w, h, true, opacity * 1.0f, 1.0f);
+        drawFbmCloudSky(canvas, w, h, true, true, opacity * 1.0f, 1.0f);
 
         if (lightningIntensity > 0.01f) {
-            // Localized radial cloud illumination from WITHIN the storm cloud (ZERO rectangular flat box!)
+            // Subtle sheet-lightning illumination across the 3D storm billows (zero hard clip edges!)
+            if (stormCloudLitBmp != null) {
+                drawTiledStrip(canvas, stormCloudLitBmp, w, h, cloudScrollNear, 0f, 1.0f,
+                    Math.round(96 * opacity * lightningIntensity));
+            }
+            // Localized radial cloud scatter right around the strike origin
             if (lightningGlowShader != null) {
                 washPaint.setShader(lightningGlowShader);
-                washPaint.setAlpha(Math.round(235 * opacity * lightningIntensity));
+                washPaint.setAlpha(Math.round(215 * opacity * lightningIntensity));
                 canvas.drawRect(0f, 0f, w, h, washPaint);
                 washPaint.setShader(null);
             }

@@ -834,43 +834,80 @@ function hash2dJs(x, y, seed) {
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) & 0xFFFF) / 65535;
 }
-function fbmJs(xn, yn, periodX, seed, octaves) {
-  let sum = 0, amp = 0.52, norm = 0, px = periodX, yf = periodX * 0.55;
+function worleyBillowJs(x, y, periodX, seed) {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  let minD2 = 4.0;
+  for (let dy = -1; dy <= 1; dy++) {
+    const cy = iy + dy;
+    for (let dx = -1; dx <= 1; dx++) {
+      const cx = ix + dx, wx = ((cx % periodX) + periodX) % periodX;
+      const px = cx + 0.15 + 0.70 * hash2dJs(wx, cy, seed);
+      const py = cy + 0.15 + 0.70 * hash2dJs(wx, cy, seed + 313);
+      const d2 = (px - x) * (px - x) + (py - y) * (py - y);
+      if (d2 < minD2) minD2 = d2;
+    }
+  }
+  return Math.max(0, Math.min(1, 1.0 - Math.sqrt(minD2) * 0.92));
+}
+function fbmIsoJs(xn, wy, periodX, seed, octaves) {
+  let sum = 0, amp = 0.54, norm = 0, px = periodX;
   for (let o = 0; o < octaves; o++) {
-    const x = xn * px, y = yn * yf;
+    const x = xn * px, y = wy * px;
     const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
     const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
     const x0 = ((ix % px) + px) % px, x1 = (x0 + 1) % px, sd = seed + o * 97;
     const nx0 = hash2dJs(x0, iy, sd) * (1 - u) + hash2dJs(x1, iy, sd) * u;
     const nx1 = hash2dJs(x0, iy + 1, sd) * (1 - u) + hash2dJs(x1, iy + 1, sd) * u;
     sum += (nx0 * (1 - v) + nx1 * v) * amp;
-    norm += amp; px <<= 1; yf *= 2; amp *= 0.5;
+    norm += amp; px <<= 1; amp *= 0.5;
   }
   return sum / norm;
 }
-function makeFbmStripCanvas(w, h, seed, freqX, mode, denseNear) {
+function makeFbmStripCanvas(w, h, seed, mode, denseNear) {
   const oc = document.createElement("canvas");
   oc.width = w; oc.height = h;
   const g = oc.getContext("2d");
   const img = g.createImageData(w, h);
   const d = img.data;
-  const th = denseNear ? 0.40 : 0.46, soft = 0.35;
+  const densMap = new Float32Array(w * h);
+  const aspect = w / h, covP = denseNear ? 3 : 4, wP = denseNear ? 12 : 16, fP = denseNear ? 16 : 20;
   const ss = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
   for (let y = 0; y < h; y++) {
     const yn = y / (h - 1);
-    let ve = yn < 0.40 ? 1 : (yn < 0.90 ? (() => { const s = 1 - (yn - 0.40) / 0.50; return s * s * (3 - 2 * s); })() : 0);
+    const ve = yn < 0.34 ? 1 : (yn < 0.92 ? (() => { const s = 1 - (yn - 0.34) / 0.58; return s * s * (3 - 2 * s); })() : 0);
     if (ve <= 0.002) continue;
+    const wy = yn / aspect;
     for (let x = 0; x < w; x++) {
       const xn = x / w;
-      const n = fbmJs(xn, yn * 2.0, freqX, seed, 3);
-      const dens = ss(th + yn * 0.20, th + yn * 0.20 + soft, n) * ve;
-      if (dens <= 0.005) continue;
-      const nUp = fbmJs(xn, Math.max(0, (yn - 0.07) * 2.0), freqX, seed, 2);
-      const rim = Math.max(0, Math.min(1, 0.55 + (n - nUp) * 2.4 - yn * 0.42));
+      const cov = fbmIsoJs(xn, wy * 0.8, covP, seed + 5, 2);
+      const bm = mode === 2 ? ss(0.22, 0.68, cov) : ss(0.26, 0.72, cov);
+      const b1 = worleyBillowJs(xn * wP, wy * wP * 1.15, wP, seed + 13);
+      const b2 = worleyBillowJs(xn * (wP * 2), wy * (wP * 2) * 1.15, wP * 2, seed + 41);
+      const wisp = fbmIsoJs(xn, wy * 1.1, fP, seed + 79, 2);
+      const shaped = ((b1 * 0.68 + b2 * 0.32) * 0.62 + wisp * 0.38) * (0.46 + 0.54 * bm);
+      const er = (denseNear ? 0.31 : 0.36) + yn * 0.22;
+      const dn = ss(er, er + 0.30, shaped) * ve;
+      if (dn > 0.003) densMap[y * w + x] = dn;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    const yn = y / (h - 1);
+    for (let x = 0; x < w; x++) {
+      const dn = densMap[y * w + x];
+      if (dn <= 0.004) continue;
+      let occ = 0;
+      for (let s = 1; s <= 4; s++) {
+        const sy = Math.max(0, y - s * 2), sx = (x + s * 2) % w;
+        occ += densMap[sy * w + sx] * (0.42 - s * 0.06);
+      }
+      const dl = Math.exp(-occ * 2.15), pw = 0.72 + 0.28 * (1 - Math.exp(-dn * 3.2));
+      const light = Math.max(0, Math.min(1, dl * pw * 0.84 + (1 - yn) * 0.16));
+      const rim = Math.max(0, Math.min(1, (1 - dn) * dl * 0.55));
       const idx = (y * w + x) * 4;
-      if (mode === 2) { d[idx] = 46 + rim * 74; d[idx + 1] = 58 + rim * 82; d[idx + 2] = 80 + rim * 92; d[idx + 3] = dens * (denseNear ? 220 : 160); }
-      else if (mode === 1) { d[idx] = 126 + rim * 52; d[idx + 1] = 146 + rim * 54; d[idx + 2] = 174 + rim * 52; d[idx + 3] = dens * 145; }
-      else { d[idx] = 172 + rim * 82; d[idx + 1] = 190 + rim * 65; d[idx + 2] = 212 + rim * 43; d[idx + 3] = dens * (denseNear ? 185 : 122); }
+      if (mode === 2) { const l = Math.min(1, light + rim * 0.38); d[idx] = 36 + l * 108; d[idx + 1] = 48 + l * 116; d[idx + 2] = 70 + l * 126; d[idx + 3] = dn * (denseNear ? 224 : 168); }
+      else if (mode === 3) { const l = Math.min(1, light + rim * 0.50); d[idx] = 68 + l * 150; d[idx + 1] = 88 + l * 148; d[idx + 2] = 122 + l * 128; d[idx + 3] = dn * (denseNear ? 204 : 148); }
+      else if (mode === 1) { const l = Math.min(1, light + rim * 0.28); d[idx] = 112 + l * 78; d[idx + 1] = 136 + l * 72; d[idx + 2] = 168 + l * 62; d[idx + 3] = dn * 164; }
+      else { const l = Math.min(1, light + rim * 0.45); d[idx] = 156 + l * 99; d[idx + 1] = 178 + l * 77; d[idx + 2] = 206 + l * 49; d[idx + 3] = dn * (denseNear ? 220 : 158); }
     }
   }
   g.putImageData(img, 0, 0);
@@ -901,11 +938,13 @@ function initPreviewWeatherState(w, h) {
   }));
   return {
     w, h, t: 0, lastTs: performance.now(),
-    dayFar: makeFbmStripCanvas(220, 44, 17, 6, 0, false),
-    dayNear: makeFbmStripCanvas(220, 44, 53, 5, 0, true),
-    lightCloud: makeFbmStripCanvas(220, 44, 53, 5, 1, true),
-    stormFar: makeFbmStripCanvas(220, 44, 91, 5, 2, false),
-    stormNear: makeFbmStripCanvas(220, 44, 137, 4, 2, true),
+    dayFar: makeFbmStripCanvas(320, 40, 17, 0, false),
+    dayNear: makeFbmStripCanvas(320, 40, 73, 0, true),
+    nightFar: makeFbmStripCanvas(320, 40, 31, 3, false),
+    nightNear: makeFbmStripCanvas(320, 40, 89, 3, true),
+    lightCloud: makeFbmStripCanvas(320, 40, 73, 1, true),
+    stormFar: makeFbmStripCanvas(320, 40, 107, 2, false),
+    stormNear: makeFbmStripCanvas(320, 40, 151, 2, true),
     scFar: 0, scNear: 0.37,
     rain, snow, stars, motes,
     meteor: { active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 0.55, cd: 2.2 },
@@ -972,8 +1011,8 @@ function startPreviewWeatherAnim() {
 
     const drawTiled = (img, scroll01, a) => {
       ctx.save(); ctx.globalAlpha = Math.max(0, Math.min(1, a));
-      const tw = Math.max(w * 0.95, h * 5.2), ox = (scroll01 * tw) % tw;
-      for (let x = ox - tw; x < w; x += tw) ctx.drawImage(img, x, 0, tw, h * 0.96);
+      const drawH = h * 0.98, tw = drawH * (img.width / img.height), ox = (scroll01 * tw) % tw;
+      for (let x = ox - tw; x < w; x += tw) ctx.drawImage(img, x, 0, tw, drawH);
       ctx.restore();
     };
 
@@ -981,8 +1020,10 @@ function startPreviewWeatherAnim() {
       const sp = style === "thunder" ? 1.55 : (style === "rain_clouds" ? 1.25 : 0.75);
       S.scFar = (S.scFar + 0.0085 * sp * dt) % 1;
       S.scNear = (S.scNear + 0.0165 * sp * dt) % 1;
-      drawTiled(storm ? S.stormFar : (pvLightMode ? S.lightCloud : S.dayFar), S.scFar, 0.84 * op * alphaMul);
-      drawTiled(storm ? S.stormNear : (pvLightMode ? S.lightCloud : S.dayNear), S.scNear, 0.94 * op * alphaMul);
+      const farImg = storm ? S.stormFar : (pvLightMode ? S.lightCloud : (isNight ? S.nightFar : S.dayFar));
+      const nearImg = storm ? S.stormNear : (pvLightMode ? S.lightCloud : (isNight ? S.nightNear : S.dayNear));
+      drawTiled(farImg, S.scFar, 0.84 * op * alphaMul);
+      drawTiled(nearImg, S.scNear, 0.95 * op * alphaMul);
     };
 
     const drawRain = (heavy) => {

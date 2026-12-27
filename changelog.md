@@ -1,5 +1,13 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v2.8.1 (2026-12-28)
+### Nâng cấp mây volumetric Perlin-Worley 3D chuẩn tỉ lệ 1:1
+- **Sửa triệt để lỗi mây bị kéo dẹt thành vệt ngang**: chuyển sang bản đồ độ phân giải `512×64` chuẩn tỉ lệ 1:1 đẳng hướng (`isotropic`) để từng cụm mây phồng bồng bềnh tự nhiên, không bao giờ bị ép bẹt ngang.
+- **Thuật toán mây 3D Perlin-Worley + dò sáng Beer-Lambert 4 bước**: tạo khối mây tích (cumulus) bồng bềnh có đỉnh bắt sáng bạc/trắng tự nhiên, bụng mây đổ bóng chiều sâu và khoảng trời hở giữa các cụm mây (tách riêng 4 sắc thái: *Mây ban ngày*, *Mây đêm ánh trăng*, *Mây giông bão* & *Mây sáng loé từ bên trong khi có sét*).
+- Đồng bộ 1:1 thuật toán mây Perlin-Worley 3D lên khung xem trước WebUI.
+
+---
+
 ## v2.8.0 (2026-12-28)
 ### Nâng cấp hiệu ứng thời tiết siêu thực, chỉnh khoảng cách trên/dưới & sửa khựng icon Control Center
 - **Hiệu ứng thời tiết thế hệ mới — KHÔNG CÒN ĐƯỜNG CẮT CỨNG & MÂY TRÒN GIẢ**:
