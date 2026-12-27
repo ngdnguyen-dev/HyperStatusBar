@@ -1,5 +1,20 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v2.8.0 (2026-12-28)
+### Nâng cấp hiệu ứng thời tiết siêu thực, chỉnh khoảng cách trên/dưới & sửa khựng icon Control Center
+- **Hiệu ứng thời tiết thế hệ mới — KHÔNG CÒN ĐƯỜNG CẮT CỨNG & MÂY TRÒN GIẢ**:
+  - **Mây volumetric 4-octave fBM (Fractal Brownian Motion)** tạo kết cấu mây tự nhiên có ánh sáng đỉnh (Beer-Lambert) & biên tưa mềm, tiền xử lý 1 lần trên luồng nền `HyperSB-IO` rồi chuyển mờ mượt hoàn toàn về `0%` trước mép dưới thanh trạng thái.
+  - **Mưa sợi mảnh tự nhiên (`0.7–1.6px`)**: loại bỏ nét mưa dày cứng và vòng bắn nước lơ lửng giữa trời; hạt mưa mảnh 3 nấc mờ-đậm tan nhẹ vào hình nền ở mép dưới.
+  - **Sấm sét phân nhánh fractal 16 đoạn (`midpoint-displacement`)**: kèm quầng sáng loé xuyên từ *bên trong đám mây* (RadialGradient cục bộ), xoá hoàn toàn khung chớp hình chữ nhật cũ.
+  - **Nắng & Đêm sao siêu thực**: chùm tia nắng Gaussian mềm mượt không góc cạnh, dải ngân hà fBM dịu nhẹ, sao đa nhiệt độ màu tinh tế và sao băng mảnh tan mượt.
+  - **Tuỳ chỉnh tiết kiệm pin (`weather.animFps`: `15 / 24 / 30 FPS`)**: tự hạ về `18 FPS` cho các cảnh trôi chậm (mây/nắng/đêm/sương) và dừng hẳn khi tắt màn hình / chơi game toàn màn hình.
+- **Chỉnh chi tiết khoảng cách trên / dưới cho từng hàng** trong *Kích thước & Vùng camera* (nạp nóng tức thì & xem trước 1:1):
+  - **Lề từ mép dưới** (`marginBottom`), mở rộng **Khoảng cách giữa Hàng 1 & Hàng 2** (`rowGap: -24..30`), **Dịch chuyển lên/xuống riêng Hàng 1** (`row1OffsetY`), **Hàng 2** (`row2OffsetY`) và **khi thu gọn 1 hàng** (`collapsedOffsetY`).
+- **Sửa triệt để lỗi cụm icon (`tốc độ mạng / BT / im lặng`) đứng khựng lại khi vuốt đóng Control Center**:
+  - Không ép hiển thị lại `normal_control_center_status_bar` khi HyperOS đóng Trung tâm điều khiển, đồng bộ `alpha` theo giá trị nhỏ nhất của `IosBatteryView` / `IosSimLine` / `IosRotIcon` nên cụm icon mờ biến mất **khớp 100% cùng lúc** với thanh pin & tên nhà mạng khi vuốt lên.
+
+---
+
 ## v2.7.0 (2026-12-27)
 ### Tự động đồng bộ thời tiết thật & Hiệu ứng thời tiết chân thực
 - **Tự động đồng bộ thời tiết chuẩn 3 tầng (`WeatherSyncManager`)** chạy hoàn toàn trên luồng nền `HyperSB-IO` (0ms giật luồng chính, tự ngủ 0% pin khi tắt màn hình / chơi game toàn màn hình):

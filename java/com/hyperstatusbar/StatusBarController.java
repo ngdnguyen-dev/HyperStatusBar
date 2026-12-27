@@ -72,8 +72,10 @@ public class StatusBarController {
     private View controlCenterStockBar;      // ControlCenterStatusBarIcon (id/normal_control_center_status_bar)
     private View ccStockStatusIcons;         // id/statusIcons inside normal_control_center_status_bar
     private View ccIosRotIcon;               // com.kashi.ios.IosRotIcon sibling (same row as status icons)
+    private View ccIosSimLine1;              // upper com.kashi.ios.IosSimLine sibling (fades smoothly on open/close)
     private View ccIosSimLine2;              // lower com.kashi.ios.IosSimLine sibling (same row as status icons)
-    private View ccIosBatteryView;           // com.kashi.ios.IosBatteryView sibling (fallback anchor)
+    private View ccIosBatteryView;           // com.kashi.ios.IosBatteryView sibling (fades smoothly on open/close)
+    private boolean ccStockWasForcedHidden = false;
     private int lastCcHeaderChildCount = -1;
     private final int[] tmpAnchorLoc = new int[2];
     private final int[] tmpIconLoc = new int[2];
@@ -224,7 +226,7 @@ public class StatusBarController {
             stockBatteryMirrorView = new StockBatteryMirrorView(app);
             batteryBarView = new BatteryBarView(app);
             batteryBarView.setOnFrameCallback(this::invalidateKeyguardMirror);
-            weatherAnimView = new WeatherAnimView(app, mainHandler);
+            weatherAnimView = new WeatherAnimView(app, mainHandler, bgHandler);
             weatherAnimView.setOnFrameCallback(this::invalidateKeyguardMirror);
             weatherSyncManager = new WeatherSyncManager(app, mainHandler, bgHandler, data -> {
                 if (widgets != null) widgets.setLiveWeather(data);
@@ -499,26 +501,18 @@ public class StatusBarController {
 
         if (controlCenterStockBar != null) {
             if (!cfg.enabled || "off".equals(mode) || "hide_fake".equals(mode)) {
+                ccStockWasForcedHidden = false;
                 restoreTargetView(controlCenterStockBar);
                 restoreSmartCcChildren(controlCenterStockBar);
             } else if ("hide_all".equals(mode)) {
+                ccStockWasForcedHidden = true;
                 applyViewHiddenState(controlCenterStockBar, true);
             } else {
-                // "smart": keep normal_control_center_status_bar active so netspeed/BT/hotspot/mute stay in Control Center,
-                // cancel the mismatched jump-from-top animation by anchoring alpha & exact Y to the iOS header row,
-                // and mute duplicate stock Mobile/VoLTE/5G & Battery pill!
-                if (controlCenterStockBar.getVisibility() != View.VISIBLE) {
-                    controlCenterStockBar.setVisibility(View.VISIBLE);
-                }
-                if (controlCenterStockBar instanceof ViewGroup) {
-                    ViewGroup vg = (ViewGroup) controlCenterStockBar;
-                    for (int i = 0; i < vg.getChildCount(); i++) {
-                        View ch = vg.getChildAt(i);
-                        if (ch != null) {
-                            if (ch.getVisibility() != View.VISIBLE) ch.setVisibility(View.VISIBLE);
-                            if (ch.getAlpha() != 1f) ch.setAlpha(1f);
-                        }
-                    }
+                // "smart": NEVER force visibility/alpha back to 1 when HyperOS is closing Control Center!
+                // Only restore once if switching away from "hide_all", then follow iOS header fade & Y anchor.
+                if (ccStockWasForcedHidden) {
+                    ccStockWasForcedHidden = false;
+                    restoreTargetView(controlCenterStockBar);
                 }
                 updateSmartCcBarState();
             }
@@ -527,6 +521,7 @@ public class StatusBarController {
 
     private void discoverCcIosAnchors(View ccStock) {
         ccIosRotIcon = null;
+        ccIosSimLine1 = null;
         ccIosSimLine2 = null;
         ccIosBatteryView = null;
         if (ccStock == null || !(ccStock.getParent() instanceof ViewGroup)) return;
@@ -548,10 +543,42 @@ public class StatusBarController {
             }
         }
         if (sim1 != null && sim2 != null) {
-            ccIosSimLine2 = (sim2.getY() >= sim1.getY()) ? sim2 : sim1;
+            if (sim2.getY() >= sim1.getY()) {
+                ccIosSimLine1 = sim1;
+                ccIosSimLine2 = sim2;
+            } else {
+                ccIosSimLine1 = sim2;
+                ccIosSimLine2 = sim1;
+            }
         } else {
+            ccIosSimLine1 = sim1;
             ccIosSimLine2 = sim1;
         }
+    }
+
+    private float getEffectiveViewAlpha(View v) {
+        if (v == null || !v.isAttachedToWindow() || v.getVisibility() != View.VISIBLE) return 0f;
+        float a = v.getAlpha();
+        try {
+            a *= v.getTransitionAlpha();
+        } catch (Throwable ignored) {
+        }
+        return a;
+    }
+
+    /** Computes exact fade alpha matching iOS Control Center open/close (SimLine & Battery fade immediately on swipe-up!). */
+    private float computeCcSmartAlpha() {
+        float minAlpha = 1f;
+        boolean foundRef = false;
+        View[] refs = {ccIosBatteryView, ccIosSimLine2, ccIosSimLine1, ccIosRotIcon};
+        for (View ref : refs) {
+            if (ref == null || !ref.isAttachedToWindow()) continue;
+            foundRef = true;
+            float a = getEffectiveViewAlpha(ref);
+            if (a < minAlpha) minAlpha = a;
+        }
+        if (!foundRef) return -1f; // No iOS plugin refs -> let HyperOS handle alpha natively
+        return minAlpha;
     }
 
     private View pickCcSyncAnchor() {
@@ -605,12 +632,19 @@ public class StatusBarController {
                 }
             }
         }
+
+        float smartAlpha = computeCcSmartAlpha();
+        if (smartAlpha >= 0f) {
+            if (Math.abs(controlCenterStockBar.getAlpha() - smartAlpha) > 0.002f) {
+                controlCenterStockBar.setAlpha(smartAlpha);
+            }
+            if (smartAlpha <= 0.01f) {
+                return; // Closed or faded out -> stay completely invisible, zero hang!
+            }
+        }
+
         View anchor = pickCcSyncAnchor();
         if (anchor != null) {
-            float aAlpha = anchor.getAlpha();
-            if (Math.abs(controlCenterStockBar.getAlpha() - aAlpha) > 0.002f) {
-                controlCenterStockBar.setAlpha(aAlpha);
-            }
             if (controlCenterStockBar.getScaleX() != 1f) controlCenterStockBar.setScaleX(1f);
             if (controlCenterStockBar.getScaleY() != 1f) controlCenterStockBar.setScaleY(1f);
 
@@ -628,16 +662,8 @@ public class StatusBarController {
                     controlCenterStockBar.setTranslationY(controlCenterStockBar.getTranslationY() + deltaY);
                 }
             }
-        } else {
-            if (controlCenterStockBar.getTranslationY() < 0f) {
-                controlCenterStockBar.setTranslationY(0f);
-            }
-            float pAlpha = (controlCenterStockBar.getParent() instanceof View)
-                ? ((View) controlCenterStockBar.getParent()).getAlpha()
-                : 1f;
-            if (Math.abs(controlCenterStockBar.getAlpha() - pAlpha) > 0.002f) {
-                controlCenterStockBar.setAlpha(pAlpha);
-            }
+        } else if (controlCenterStockBar.getTranslationY() < 0f) {
+            controlCenterStockBar.setTranslationY(0f);
         }
     }
 
@@ -1406,9 +1432,9 @@ public class StatusBarController {
             ));
         }
 
-        // Base outer vertical padding; per-row left/right margins are applied independently to Row 1 & Row 2!
+        // Base outer vertical padding (top & bottom independently adjustable!)
         int padTop = dpInt(cfg.marginTop * 0.5f) + (cfg.batteryBarEnabled && !"bottom".equals(cfg.batteryBarStyle) ? dpInt(cfg.batteryBarThickness + 0.5f) : 0);
-        int padBot = (cfg.batteryBarEnabled && "bottom".equals(cfg.batteryBarStyle)) ? dpInt(cfg.batteryBarThickness + 0.5f) : dpInt(1f);
+        int padBot = dpInt(cfg.marginBottom * 0.5f) + (cfg.batteryBarEnabled && "bottom".equals(cfg.batteryBarStyle) ? dpInt(cfg.batteryBarThickness + 0.5f) : 0);
         int baseH = dpInt(cfg.marginHoriz * 0.5f);
         hyperRoot.setPaddingRelative(baseH, padTop, baseH, padBot);
         hyperRoot.removeAllViews();
@@ -1418,6 +1444,12 @@ public class StatusBarController {
         topRightBox = makeRowBox(Gravity.END | Gravity.CENTER_VERTICAL);
         bottomRightBox = makeRowBox(Gravity.END | Gravity.CENTER_VERTICAL);
         centerBox = makeRowBox(Gravity.CENTER);
+        float r1Dy = dp(cfg.row1OffsetY * 0.5f);
+        float r2Dy = dp(cfg.row2OffsetY * 0.5f);
+        topLeftBox.setTranslationY(r1Dy);
+        topRightBox.setTranslationY(r1Dy);
+        bottomLeftBox.setTranslationY(r2Dy);
+        bottomRightBox.setTranslationY(r2Dy);
         attachScalePivotGuard(topLeftBox, true);
         attachScalePivotGuard(bottomLeftBox, true);
         attachScalePivotGuard(topRightBox, false);
@@ -1745,6 +1777,9 @@ public class StatusBarController {
         int r2M = dpInt((isLeft ? cfg.row2MarginLeft : cfg.row2MarginRight) * 0.5f);
         int colM = cfg.collapsedMargin >= 0 ? dpInt(cfg.collapsedMargin * 0.5f) : r1M;
         int rGap = dpInt(cfg.rowGap * 0.5f);
+        float r1Dy = dp(cfg.row1OffsetY * 0.5f);
+        float r2Dy = dp(cfg.row2OffsetY * 0.5f);
+        float colDy = dp(cfg.collapsedOffsetY * 0.5f);
 
         topBox.animate().cancel();
         botBox.animate().cancel();
@@ -1758,12 +1793,12 @@ public class StatusBarController {
             topBox.setPivotX(isLeft ? 0f : topBox.getWidth());
             topBox.setPivotY(topBox.getHeight() * 0.5f);
             if (doAnim) {
-                topBox.setTranslationY(-dp(8f));
-                topBox.animate().translationY(0f).scaleX(sc).scaleY(sc)
+                topBox.setTranslationY(colDy - dp(8f));
+                topBox.animate().translationY(colDy).scaleX(sc).scaleY(sc)
                     .setDuration(220L).setInterpolator(COLLAPSE_INTERP)
                     .setUpdateListener(a -> invalidateKeyguardMirror()).start();
             } else {
-                topBox.setTranslationY(0f);
+                topBox.setTranslationY(colDy);
                 topBox.setScaleX(sc);
                 topBox.setScaleY(sc);
             }
@@ -1776,12 +1811,12 @@ public class StatusBarController {
             botBox.setPivotX(isLeft ? 0f : botBox.getWidth());
             botBox.setPivotY(botBox.getHeight() * 0.5f);
             if (doAnim) {
-                botBox.setTranslationY(dp(8f));
-                botBox.animate().translationY(0f).scaleX(sc).scaleY(sc)
+                botBox.setTranslationY(colDy + dp(8f));
+                botBox.animate().translationY(colDy).scaleX(sc).scaleY(sc)
                     .setDuration(220L).setInterpolator(COLLAPSE_INTERP)
                     .setUpdateListener(a -> invalidateKeyguardMirror()).start();
             } else {
-                botBox.setTranslationY(0f);
+                botBox.setTranslationY(colDy);
                 botBox.setScaleX(sc);
                 botBox.setScaleY(sc);
             }
@@ -1798,35 +1833,35 @@ public class StatusBarController {
 
             if (doAnim) {
                 if (prevState == 1) {
-                    topBox.setTranslationY(dp(8f));
-                    topBox.animate().translationY(0f).scaleX(1f).scaleY(1f)
+                    topBox.setTranslationY(r1Dy + dp(8f));
+                    topBox.animate().translationY(r1Dy).scaleX(1f).scaleY(1f)
                         .setDuration(220L).setInterpolator(COLLAPSE_INTERP)
                         .setUpdateListener(a -> invalidateKeyguardMirror()).start();
                     botBox.setAlpha(0f);
                     botBox.setScaleX(1f);
                     botBox.setScaleY(1f);
-                    botBox.setTranslationY(dp(4f));
-                    botBox.animate().alpha(1f).translationY(0f)
+                    botBox.setTranslationY(r2Dy + dp(4f));
+                    botBox.animate().alpha(1f).translationY(r2Dy)
                         .setDuration(190L).setInterpolator(COLLAPSE_INTERP).start();
                 } else if (prevState == 2) {
-                    botBox.setTranslationY(-dp(8f));
-                    botBox.animate().translationY(0f).scaleX(1f).scaleY(1f)
+                    botBox.setTranslationY(r2Dy - dp(8f));
+                    botBox.animate().translationY(r2Dy).scaleX(1f).scaleY(1f)
                         .setDuration(220L).setInterpolator(COLLAPSE_INTERP)
                         .setUpdateListener(a -> invalidateKeyguardMirror()).start();
                     topBox.setAlpha(0f);
                     topBox.setScaleX(1f);
                     topBox.setScaleY(1f);
-                    topBox.setTranslationY(-dp(4f));
-                    topBox.animate().alpha(1f).translationY(0f)
+                    topBox.setTranslationY(r1Dy - dp(4f));
+                    topBox.animate().alpha(1f).translationY(r1Dy)
                         .setDuration(190L).setInterpolator(COLLAPSE_INTERP).start();
                 }
             } else {
                 topBox.setAlpha(1f);
-                topBox.setTranslationY(0f);
+                topBox.setTranslationY(r1Dy);
                 topBox.setScaleX(1f);
                 topBox.setScaleY(1f);
                 botBox.setAlpha(1f);
-                botBox.setTranslationY(0f);
+                botBox.setTranslationY(r2Dy);
                 botBox.setScaleX(1f);
                 botBox.setScaleY(1f);
             }

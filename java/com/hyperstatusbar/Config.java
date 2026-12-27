@@ -14,12 +14,16 @@ public class Config {
     public boolean dualRowEnabled = true;
     public int statusBarHeightPx = 0; // 0 = native height
     public int marginTop = 0;
+    public int marginBottom = 2;
     public int marginHoriz = 0;
     public int marginCorners = 20;
     public int row1MarginLeft = 18;
     public int row1MarginRight = 18;
     public int row2MarginLeft = 6;
     public int row2MarginRight = 6;
+    public int row1OffsetY = 0;
+    public int row2OffsetY = 0;
+    public int collapsedOffsetY = 0;
     public int rowGap = 0;
     public int slotGap = 2; // 0..16 dp gap between adjacent groups
     public int leftRatio = 50;
@@ -157,6 +161,7 @@ public class Config {
     public String weatherAnimStyle = "auto"; // auto, sun, clear_night, partly_cloudy, clouds, rain_clouds, thunder, snow, fog
     public int weatherAnimOpacity = 80; // 25..100
     public int weatherAnimIntensity = 100; // 40..150
+    public int weatherAnimFps = 24; // 15, 24, 30
     public int weatherColor = 0xFFF44336;
     public int weatherSize = 11;
     public int weatherSpacing = 2;
@@ -246,13 +251,17 @@ public class Config {
                 c.dualRowEnabled = dr.optBoolean("enabled", c.dualRowEnabled);
                 c.statusBarHeightPx = clamp(dr.optInt("heightPx", c.statusBarHeightPx), 0, 200);
                 c.marginTop = clamp(dr.optInt("marginTop", c.marginTop), 0, 40);
+                c.marginBottom = clamp(dr.optInt("marginBottom", c.marginBottom), 0, 40);
                 c.marginHoriz = clamp(dr.optInt("marginHoriz", c.marginHoriz), 0, 60);
                 c.marginCorners = clamp(dr.optInt("marginCorners", c.marginCorners), 0, 100);
                 c.row1MarginLeft = clamp(dr.optInt("row1MarginLeft", c.row1MarginLeft), 0, 100);
                 c.row1MarginRight = clamp(dr.optInt("row1MarginRight", c.row1MarginRight), 0, 100);
                 c.row2MarginLeft = clamp(dr.optInt("row2MarginLeft", c.row2MarginLeft), 0, 100);
                 c.row2MarginRight = clamp(dr.optInt("row2MarginRight", c.row2MarginRight), 0, 100);
-                c.rowGap = clamp(dr.optInt("rowGap", c.rowGap), -10, 24);
+                c.row1OffsetY = clamp(dr.optInt("row1OffsetY", c.row1OffsetY), -24, 24);
+                c.row2OffsetY = clamp(dr.optInt("row2OffsetY", c.row2OffsetY), -24, 24);
+                c.collapsedOffsetY = clamp(dr.optInt("collapsedOffsetY", c.collapsedOffsetY), -24, 24);
+                c.rowGap = clamp(dr.optInt("rowGap", c.rowGap), -24, 32);
                 c.slotGap = clamp(dr.optInt("slotGap", c.slotGap), 0, 16);
                 c.leftRatio = clamp(dr.optInt("leftRatio", c.leftRatio), 25, 75);
                 c.clockSpan2Rows = dr.optBoolean("clockSpan2Rows", c.clockSpan2Rows);
@@ -406,6 +415,7 @@ public class Config {
                 c.weatherAnimStyle = wt.optString("animStyle", c.weatherAnimStyle);
                 c.weatherAnimOpacity = clamp(wt.optInt("animOpacity", c.weatherAnimOpacity), 25, 100);
                 c.weatherAnimIntensity = clamp(wt.optInt("animIntensity", c.weatherAnimIntensity), 40, 150);
+                c.weatherAnimFps = clamp(wt.optInt("animFps", c.weatherAnimFps), 12, 30);
                 c.weatherColor = parseColor(wt.optString("color", ""), c.weatherColor);
                 c.weatherSize = clamp(wt.optInt("size", c.weatherSize), 7, 18);
                 c.weatherSpacing = clamp(wt.optInt("spacing", c.weatherSpacing), 0, 30);

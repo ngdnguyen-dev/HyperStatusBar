@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
-  <link rel="stylesheet" href="style.css?v=270" />
+  <link rel="stylesheet" href="style.css?v=280" />
 </head>
 <body>
   <!-- Thanh tiêu đề cố định -->
@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">2.7.0</span>
+        <span class="ver-pill">2.8.0</span>
       </div>
     </div>
     <div class="top-actions">
@@ -222,6 +222,10 @@
           <input type="range" min="0" max="30" step="1" data-path="dualRow.marginTop" />
         </div>
         <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⊥</div><span>Lề từ mép dưới</span><b class="val" data-val="dualRow.marginBottom">2</b></div>
+          <input type="range" min="0" max="30" step="1" data-path="dualRow.marginBottom" />
+        </div>
+        <div class="slider-row">
           <div class="slider-top"><div class="item-icon sm">↔</div><span>Lề trái / phải chung</span><b class="val" data-val="dualRow.marginHoriz">0</b></div>
           <input type="range" min="0" max="40" step="1" data-path="dualRow.marginHoriz" />
         </div>
@@ -272,6 +276,10 @@
           <div class="slider-top"><div class="item-icon sm">⇤</div><span>Lề ngang khi thu gọn 1 hàng (-1 = Theo lề Hàng 1)</span><b class="val" data-val="dualRow.collapsedMargin">Tự động</b></div>
           <input type="range" min="-1" max="60" step="1" data-path="dualRow.collapsedMargin" />
         </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển lên / xuống khi thu gọn 1 hàng</span><b class="val" data-val="dualRow.collapsedOffsetY">0</b></div>
+          <input type="range" min="-24" max="24" step="1" data-path="dualRow.collapsedOffsetY" />
+        </div>
         <div class="row-item">
           <div class="item-icon sm">✨</div>
           <div class="item-text">
@@ -282,7 +290,7 @@
         </div>
       </div>
 
-      <div class="group-title">Lề riêng từng dòng (Hàng 1 &amp; Hàng 2)</div>
+      <div class="group-title">Lề &amp; Khoảng cách trên/dưới từng dòng (Hàng 1 &amp; Hàng 2)</div>
       <div class="group-card">
         <div class="slider-row">
           <div class="slider-top"><div class="item-icon sm">⇤</div><span>Lề trái — Hàng 1 (tránh góc bo trên)</span><b class="val" data-val="dualRow.row1MarginLeft">18</b></div>
@@ -301,8 +309,16 @@
           <input type="range" min="0" max="80" step="1" data-path="dualRow.row2MarginRight" />
         </div>
         <div class="slider-row">
-          <div class="slider-top"><div class="item-icon sm">↕</div><span>Khoảng cách giữa Hàng 1 &amp; Hàng 2</span><b class="val" data-val="dualRow.rowGap">0</b></div>
-          <input type="range" min="-8" max="20" step="1" data-path="dualRow.rowGap" />
+          <div class="slider-top"><div class="item-icon sm">↕</div><span>Khoảng cách giữa Hàng 1 &amp; Hàng 2 (âm = kéo sát)</span><b class="val" data-val="dualRow.rowGap">0</b></div>
+          <input type="range" min="-24" max="30" step="1" data-path="dualRow.rowGap" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">▲</div><span>Dịch chuyển lên / xuống riêng — Hàng 1</span><b class="val" data-val="dualRow.row1OffsetY">0</b></div>
+          <input type="range" min="-24" max="24" step="1" data-path="dualRow.row1OffsetY" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">▼</div><span>Dịch chuyển lên / xuống riêng — Hàng 2</span><b class="val" data-val="dualRow.row2OffsetY">0</b></div>
+          <input type="range" min="-24" max="24" step="1" data-path="dualRow.row2OffsetY" />
         </div>
       </div>
 
@@ -769,6 +785,14 @@
         </div>
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">◐</div><span>Độ rõ hiệu ứng (%)</span><b class="val" data-val="weather.animOpacity">80</b></div><input type="range" min="25" max="100" step="5" data-path="weather.animOpacity" /></div>
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">✦</div><span>Mật độ hạt / sao / mưa (%)</span><b class="val" data-val="weather.animIntensity">100</b></div><input type="range" min="40" max="150" step="10" data-path="weather.animIntensity" /></div>
+        <div class="row-item">
+          <div class="item-icon sm">🔋</div><div class="item-text"><b>Tốc độ khung hình (Tiết kiệm pin)</b><small>Tự động giảm xuống 18fps ở cảnh mây/nắng/sao &amp; dừng hẳn khi tắt màn/chơi game</small></div>
+          <select data-path="weather.animFps" data-num="1">
+            <option value="15">15 FPS — Siêu tiết kiệm pin</option>
+            <option value="24">24 FPS — Cân bằng (Khuyên dùng)</option>
+            <option value="30">30 FPS — Siêu mượt</option>
+          </select>
+        </div>
 
         <div class="row-item color-row" data-pick="weather.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chữ thời tiết</b><small data-hex="weather.color"></small></div><div class="swatch" data-swatch="weather.color"></div></div>
         <div class="row-item">
@@ -907,6 +931,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=270"></script>
+  <script src="app.js?v=280"></script>
 </body>
 </html>
