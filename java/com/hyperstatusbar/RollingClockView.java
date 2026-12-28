@@ -25,6 +25,9 @@ public class RollingClockView extends LinearLayout {
     private int textColor = 0xFFFFFFFF;
     private Typeface typeface = Typeface.DEFAULT_BOLD;
     private String animStyle = "move_down"; // move_down, move_up, fade, scale, none
+    private float shadowRadius = 0f;
+    private float shadowDy = 0f;
+    private int shadowColor = 0;
     private Runnable onFrameCallback;
 
     public RollingClockView(Context context) {
@@ -61,6 +64,21 @@ public class RollingClockView extends LinearLayout {
         if (this.textColor == color) return;
         this.textColor = color;
         applyColorToChildren();
+    }
+
+    public void setShadowCompat(float radius, float dy, int color) {
+        if (Math.abs(this.shadowRadius - radius) < 0.05f && Math.abs(this.shadowDy - dy) < 0.05f && this.shadowColor == color) {
+            return;
+        }
+        this.shadowRadius = radius;
+        this.shadowDy = dy;
+        this.shadowColor = color;
+        for (int i = 0; i < getChildCount(); i++) {
+            View child = getChildAt(i);
+            if (child instanceof DigitSlot) {
+                ((DigitSlot) child).setShadow(radius, dy, color);
+            }
+        }
     }
 
     public void playDemoRoll() {
@@ -111,6 +129,7 @@ public class RollingClockView extends LinearLayout {
         for (int i = 0; i < text.length(); i++) {
             DigitSlot slot = new DigitSlot(getContext());
             slot.applyStyle(textSizeDp, typeface, textColor);
+            if (shadowRadius > 0f && shadowColor != 0) slot.setShadow(shadowRadius, shadowDy, shadowColor);
             slot.setImmediate(String.valueOf(text.charAt(i)));
             addView(slot, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -172,6 +191,11 @@ public class RollingClockView extends LinearLayout {
         void setColor(int color) {
             currTv.setTextColor(color);
             prevTv.setTextColor(color);
+        }
+
+        void setShadow(float radius, float dy, int color) {
+            currTv.setShadowLayer(radius, 0f, dy, color);
+            prevTv.setShadowLayer(radius, 0f, dy, color);
         }
 
         void setImmediate(String ch) {

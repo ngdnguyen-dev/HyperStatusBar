@@ -135,7 +135,12 @@ public class WeatherSyncManager {
 
     public static boolean shouldSync(Config c) {
         if (c == null || !c.enabled || !c.weatherAutoSync) return false;
-        return c.weatherShow || (c.weatherAnimEnabled && "auto".equals(c.weatherAnimStyle));
+        if (c.weatherShow || (c.weatherAnimEnabled && "auto".equals(c.weatherAnimStyle))) return true;
+        if (c.islandIndependentConfig && c.threeRowConfig != null && c.threeRowConfig != c) {
+            Config c3 = c.threeRowConfig;
+            return c3.weatherShow || (c3.weatherAnimEnabled && "auto".equals(c3.weatherAnimStyle));
+        }
+        return false;
     }
 
     public void start() {

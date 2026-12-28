@@ -1,7 +1,11 @@
 package com.hyperstatusbar;
 
 import android.content.Context;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.hardware.display.DisplayManager;
 import android.net.TrafficStats;
 import android.os.BatteryManager;
 import android.os.Handler;
@@ -10,6 +14,7 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.TextView;
@@ -18,6 +23,7 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 import java.text.SimpleDateFormat;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.Locale;
 
@@ -44,26 +50,31 @@ public class StatusBarWidgets {
     public final TextView weatherView;
     public final TextView tempInfoView;
     public final TextView powerInfoView;
+    public final TextView sysInfoView;
+    public final GradientTextView customTextView;
 
     private boolean colonVisible = true;
     private String lastClockText = "";
     private String lastNetSig = "";
     private String lastTempSig = "";
     private String lastPowerSig = "";
+    private String lastSysSig = "";
     private String lastWeatherText = "";
     private WeatherSyncManager.WeatherData liveWeather;
     private boolean threeRowCompact = false;
     private TelemetrySnapshot lastTelemetrySnap;
-    private long lastRxBytes = -1;
-    private long lastTxBytes = -1;
-    private long lastNetTimeMs = 0;
-    private long lastRxRate = 0;
-    private long lastTxRate = 0;
+    private volatile long lastRxBytes = -1;
+    private volatile long lastTxBytes = -1;
+    private volatile long lastNetTimeMs = 0;
+    private volatile long lastRxRate = 0;
+    private volatile long lastTxRate = 0;
     private boolean running = false;
     private boolean paused = false;
 
-    // Reusable Date & cached SimpleDateFormat instances (zero per-second GC!)
+    // Reusable Date/Calendar & cached SimpleDateFormat instances (zero per-second GC!)
     private final Date reusableDate = new Date();
+    private final Calendar reusableCal = Calendar.getInstance();
+    private final float[] tmpHsv = new float[3];
     private SimpleDateFormat cachedClockFmt;
     private String cachedClockPat = "";
     private Locale cachedClockLocale;
@@ -84,13 +95,42 @@ public class StatusBarWidgets {
         }
     };
 
-    private final Runnable netTick = new Runnable() {
+    private final Runnable netBgTick = new Runnable() {
         @Override
         public void run() {
             if (!running || paused) return;
-            updateNetSpeed();
-            if (!"none".equals(cfg.netspeedStyle) && !"default".equals(cfg.netspeedStyle)) {
-                mainHandler.postDelayed(this, Math.max(500, cfg.netspeedIntervalMs));
+            Config c = cfg;
+            if ("none".equals(c.netspeedStyle) || "default".equals(c.netspeedStyle)) return;
+            long rx = TrafficStats.getTotalRxBytes();
+            long tx = TrafficStats.getTotalTxBytes();
+            long now = System.currentTimeMillis();
+            if (rx == TrafficStats.UNSUPPORTED || tx == TrafficStats.UNSUPPORTED) {
+                mainHandler.post(() -> {
+                    if (!lastNetSig.isEmpty()) {
+                        lastNetSig = "";
+                        netSpeedView.setText("");
+                    }
+                });
+            } else {
+                long rxRate = 0, txRate = 0;
+                if (lastRxBytes >= 0 && lastNetTimeMs > 0 && now > lastNetTimeMs) {
+                    long dtMs = now - lastNetTimeMs;
+                    rxRate = Math.max(0, (rx - lastRxBytes) * 1000L / dtMs);
+                    txRate = Math.max(0, (tx - lastTxBytes) * 1000L / dtMs);
+                }
+                lastRxBytes = rx;
+                lastTxBytes = tx;
+                lastNetTimeMs = now;
+                lastRxRate = rxRate;
+                lastTxRate = txRate;
+                final long fRx = rxRate, fTx = txRate;
+                mainHandler.post(() -> {
+                    if (!running || paused) return;
+                    renderNetSpeed(fRx, fTx);
+                });
+            }
+            if (running && !paused && !"none".equals(cfg.netspeedStyle) && !"default".equals(cfg.netspeedStyle)) {
+                bgHandler.postDelayed(this, Math.max(500, cfg.netspeedIntervalMs));
             }
         }
     };
@@ -99,7 +139,7 @@ public class StatusBarWidgets {
         @Override
         public void run() {
             if (!running || paused) return;
-            if (!cfg.tempInfoShow && !cfg.powerInfoShow) return;
+            if (!cfg.tempInfoShow && !cfg.powerInfoShow && !cfg.sysInfoShow) return;
             final TelemetrySnapshot snap = readTelemetryOffMainThread();
             mainHandler.post(() -> {
                 if (!running || paused) return;
@@ -115,6 +155,61 @@ public class StatusBarWidgets {
         int rawSignedMa;
         float voltageV;
         float powerNowW;
+        long ramTotalKb;
+        long ramAvailKb;
+        int refreshHz;
+    }
+
+    /** TextView with optional silky 2-color horizontal LinearGradient shader. */
+    public static class GradientTextView extends TextView {
+        private boolean gradEnabled = false;
+        private int gradC1 = 0xFF00E676;
+        private int gradC2 = 0xFF29B6F6;
+        private int lastGradW = -1;
+
+        public GradientTextView(Context ctx) {
+            super(ctx);
+            setIncludeFontPadding(false);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setSingleLine(true);
+        }
+
+        public void setGradientStyle(boolean enabled, int c1, int c2) {
+            boolean changed = (this.gradEnabled != enabled) || (this.gradC1 != c1) || (this.gradC2 != c2);
+            this.gradEnabled = enabled;
+            this.gradC1 = c1;
+            this.gradC2 = c2;
+            if (changed) {
+                lastGradW = -1;
+                updateShader(getWidth());
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            updateShader(w);
+        }
+
+        @Override
+        protected void onTextChanged(CharSequence text, int start, int lengthBefore, int lengthAfter) {
+            super.onTextChanged(text, start, lengthBefore, lengthAfter);
+            lastGradW = -1;
+            updateShader(getWidth());
+        }
+
+        private void updateShader(int w) {
+            if (!gradEnabled) {
+                if (getPaint().getShader() != null) getPaint().setShader(null);
+                return;
+            }
+            float span = w > 0 ? w : Math.max(1f, getPaint().measureText(getText() != null ? getText().toString() : "A"));
+            int wi = Math.round(span);
+            if (wi == lastGradW && getPaint().getShader() != null) return;
+            lastGradW = wi;
+            getPaint().setShader(new LinearGradient(0f, 0f, span, 0f, gradC1, gradC2, Shader.TileMode.CLAMP));
+        }
     }
 
     public StatusBarWidgets(Context ctx, Handler handler, Handler sharedBgHandler) {
@@ -134,14 +229,18 @@ public class StatusBarWidgets {
         weatherView = makeTextView(ctx);
         tempInfoView = makeTextView(ctx);
         powerInfoView = makeTextView(ctx);
+        sysInfoView = makeTextView(ctx);
+        customTextView = new GradientTextView(ctx);
 
         netSpeedView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         tempInfoView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         powerInfoView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        sysInfoView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
 
         netSpeedView.setFontFeatureSettings("tnum");
         tempInfoView.setFontFeatureSettings("tnum");
         powerInfoView.setFontFeatureSettings("tnum");
+        sysInfoView.setFontFeatureSettings("tnum");
     }
 
     public void setOnVisualUpdate(Runnable cb) {
@@ -177,7 +276,7 @@ public class StatusBarWidgets {
         running = true;
         paused = false;
         mainHandler.post(clockTick);
-        mainHandler.post(netTick);
+        bgHandler.post(netBgTick);
         bgHandler.post(telemetryBgTick);
     }
 
@@ -185,7 +284,7 @@ public class StatusBarWidgets {
         running = false;
         paused = true;
         mainHandler.removeCallbacks(clockTick);
-        mainHandler.removeCallbacks(netTick);
+        bgHandler.removeCallbacks(netBgTick);
         bgHandler.removeCallbacks(telemetryBgTick);
     }
 
@@ -193,7 +292,7 @@ public class StatusBarWidgets {
     public void pauseForScreenOff() {
         paused = true;
         mainHandler.removeCallbacks(clockTick);
-        mainHandler.removeCallbacks(netTick);
+        bgHandler.removeCallbacks(netBgTick);
         bgHandler.removeCallbacks(telemetryBgTick);
     }
 
@@ -202,7 +301,7 @@ public class StatusBarWidgets {
         if (!running) return;
         paused = false;
         mainHandler.removeCallbacks(clockTick);
-        mainHandler.removeCallbacks(netTick);
+        bgHandler.removeCallbacks(netBgTick);
         bgHandler.removeCallbacks(telemetryBgTick);
 
         // Reset netspeed baseline so first tick doesn't spike after sleep
@@ -215,9 +314,9 @@ public class StatusBarWidgets {
 
         // Staggered resume past unlock frame so 0 frames drop
         if (!"none".equals(cfg.netspeedStyle) && !"default".equals(cfg.netspeedStyle)) {
-            mainHandler.postDelayed(netTick, 180L);
+            bgHandler.postDelayed(netBgTick, 180L);
         }
-        if (cfg.tempInfoShow || cfg.powerInfoShow) {
+        if (cfg.tempInfoShow || cfg.powerInfoShow || cfg.sysInfoShow) {
             bgHandler.postDelayed(telemetryBgTick, 220L);
         }
     }
@@ -247,12 +346,21 @@ public class StatusBarWidgets {
         if (this.tintColor == color) return;
         this.tintColor = color;
         applyColors();
+        applyShadowToAll();
         if (!paused) {
-            updateNetSpeed();
-            bgHandler.post(() -> {
-                TelemetrySnapshot snap = readTelemetryOffMainThread();
-                mainHandler.post(() -> applyTelemetrySnapshot(snap));
-            });
+            lastNetSig = "";
+            lastTempSig = "";
+            lastPowerSig = "";
+            lastSysSig = "";
+            renderNetSpeed(lastRxRate, lastTxRate);
+            if (lastTelemetrySnap != null) {
+                applyTelemetrySnapshot(lastTelemetrySnap);
+            } else if (cfg.tempInfoShow || cfg.powerInfoShow || cfg.sysInfoShow) {
+                bgHandler.post(() -> {
+                    TelemetrySnapshot snap = readTelemetryOffMainThread();
+                    mainHandler.post(() -> applyTelemetrySnapshot(snap));
+                });
+            }
         }
     }
 
@@ -263,6 +371,7 @@ public class StatusBarWidgets {
         lastNetSig = "";
         lastTempSig = "";
         lastPowerSig = "";
+        lastSysSig = "";
         renderNetSpeed(lastRxRate, lastTxRate);
         if (lastTelemetrySnap != null) {
             applyTelemetrySnapshot(lastTelemetrySnap);
@@ -310,6 +419,15 @@ public class StatusBarWidgets {
             : ((powTwoRows && cfg.dualRowEnabled) ? Math.min(cfg.powerInfoSize, 9.0f) : cfg.powerInfoSize);
         powerInfoView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, effPowSz);
         powerInfoView.setMinWidth(threeRowCompact ? dpInt(20f) : (powTwoRows ? dpInt(26f) : dpInt(42f)));
+
+        boolean sysTwoRows = cfg.sysInfoTwoRows && !threeRowCompact;
+        sysInfoView.setSingleLine(!sysTwoRows);
+        sysInfoView.setMaxLines(sysTwoRows ? 2 : 1);
+        sysInfoView.setLineSpacing(0f, cfg.sysInfoLineSpacing / 100f);
+        float effSysSz = threeRowCompact
+            ? Math.min(cfg.sysInfoSize, 8.5f)
+            : ((sysTwoRows && cfg.dualRowEnabled) ? Math.min(cfg.sysInfoSize, 9.0f) : cfg.sysInfoSize);
+        sysInfoView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, effSysSz);
     }
 
     public void applyConfig(Config c) {
@@ -317,7 +435,7 @@ public class StatusBarWidgets {
 
         clockView.setVisibility(c.clockShow ? View.VISIBLE : View.GONE);
         clockView.setTranslationY(dp(c.clockOffsetY * 0.5f));
-        clockView.setStyle(c.clockSize, resolveTypeface(c.clockFont), c.clockColor != 0 ? c.clockColor : tintColor, c.clockDigitsAnim);
+        clockView.setStyle(c.clockSize, resolveTypeface(c.clockFont), adjustContrast(c.clockColor), c.clockDigitsAnim);
 
         dateView.setVisibility(c.dateShow ? View.VISIBLE : View.GONE);
         dateView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, c.dateSize);
@@ -343,12 +461,27 @@ public class StatusBarWidgets {
         powerInfoView.setTypeface(c.powerInfoBold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         powerInfoView.setTranslationY(dp(c.powerInfoOffsetY * 0.5f));
 
-        applyCompactLineModes();
+        sysInfoView.setVisibility(c.sysInfoShow ? View.VISIBLE : View.GONE);
+        sysInfoView.setTypeface(c.sysInfoBold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        sysInfoView.setTranslationY(dp(c.sysInfoOffsetY * 0.5f));
 
+        String cTxt = c.customTextValue != null ? c.customTextValue : "";
+        boolean showCustom = c.customTextShow && !cTxt.trim().isEmpty();
+        customTextView.setVisibility(showCustom ? View.VISIBLE : View.GONE);
+        customTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, c.customTextSize);
+        customTextView.setTypeface(resolveTypeface(c.customTextFont));
+        customTextView.setTranslationY(dp(c.customTextOffsetY * 0.5f));
+        if (!cTxt.contentEquals(customTextView.getText())) {
+            customTextView.setText(cTxt);
+        }
+
+        applyCompactLineModes();
         applyColors();
+        applyShadowToAll();
         lastNetSig = "";
         lastTempSig = "";
         lastPowerSig = "";
+        lastSysSig = "";
         updateClockAndDate(false);
         if (showNet) {
             renderNetSpeed(lastRxRate, lastTxRate);
@@ -358,20 +491,67 @@ public class StatusBarWidgets {
         }
         if (running && !paused) {
             scheduleNextClockTick();
-            mainHandler.removeCallbacks(netTick);
-            if (showNet) mainHandler.postDelayed(netTick, Math.max(500, cfg.netspeedIntervalMs));
+            bgHandler.removeCallbacks(netBgTick);
+            if (showNet) bgHandler.postDelayed(netBgTick, Math.max(500, cfg.netspeedIntervalMs));
             bgHandler.removeCallbacks(telemetryBgTick);
-            if (c.tempInfoShow || c.powerInfoShow) bgHandler.post(telemetryBgTick);
+            if (c.tempInfoShow || c.powerInfoShow || c.sysInfoShow) bgHandler.post(telemetryBgTick);
+        }
+    }
+
+    /** Darkens overly-bright custom colors when placed over light app backgrounds (if smartContrast is enabled). */
+    private int adjustContrast(int color) {
+        if (color == 0) return tintColor;
+        if (!cfg.styleSmartContrast) return color;
+        boolean lightBg = Color.luminance(tintColor) < 0.45f;
+        if (lightBg && Color.luminance(color) > 0.48f) {
+            int alpha = Color.alpha(color);
+            Color.colorToHSV(color, tmpHsv);
+            tmpHsv[1] = Math.min(1f, tmpHsv[1] * 1.18f);
+            tmpHsv[2] = Math.min(0.55f, tmpHsv[2] * 0.58f);
+            return Color.HSVToColor(alpha, tmpHsv);
+        }
+        return color;
+    }
+
+    private void applyShadowToAll() {
+        if (cfg.styleTextShadow) {
+            float rad = dp(1.8f);
+            float dy = dp(0.7f);
+            int alpha = Math.max(30, Math.min(230, Math.round(cfg.styleShadowStrength * 2.2f)));
+            boolean lightBg = Color.luminance(tintColor) < 0.45f;
+            int shCol = lightBg ? Color.argb(alpha / 2, 255, 255, 255) : Color.argb(alpha, 0, 0, 0);
+            clockView.setShadowCompat(rad, dy, shCol);
+            dateView.setShadowLayer(rad, 0f, dy, shCol);
+            netSpeedView.setShadowLayer(rad, 0f, dy, shCol);
+            weatherView.setShadowLayer(rad, 0f, dy, shCol);
+            tempInfoView.setShadowLayer(rad, 0f, dy, shCol);
+            powerInfoView.setShadowLayer(rad, 0f, dy, shCol);
+            sysInfoView.setShadowLayer(rad, 0f, dy, shCol);
+            customTextView.setShadowLayer(rad, 0f, dy, shCol);
+        } else {
+            clockView.setShadowCompat(0f, 0f, 0);
+            dateView.setShadowLayer(0f, 0f, 0f, 0);
+            netSpeedView.setShadowLayer(0f, 0f, 0f, 0);
+            weatherView.setShadowLayer(0f, 0f, 0f, 0);
+            tempInfoView.setShadowLayer(0f, 0f, 0f, 0);
+            powerInfoView.setShadowLayer(0f, 0f, 0f, 0);
+            sysInfoView.setShadowLayer(0f, 0f, 0f, 0);
+            customTextView.setShadowLayer(0f, 0f, 0f, 0);
         }
     }
 
     private void applyColors() {
-        clockView.setTextColorCompat(cfg.clockColor != 0 ? cfg.clockColor : tintColor);
-        dateView.setTextColor(cfg.dateColor != 0 ? cfg.dateColor : tintColor);
-        netSpeedView.setTextColor(cfg.netspeedColor != 0 ? cfg.netspeedColor : tintColor);
-        weatherView.setTextColor(cfg.weatherColor != 0 ? cfg.weatherColor : tintColor);
-        tempInfoView.setTextColor(cfg.tempInfoColor != 0 ? cfg.tempInfoColor : tintColor);
-        powerInfoView.setTextColor(cfg.powerInfoColor != 0 ? cfg.powerInfoColor : tintColor);
+        clockView.setTextColorCompat(adjustContrast(cfg.clockColor));
+        dateView.setTextColor(adjustContrast(cfg.dateColor));
+        netSpeedView.setTextColor(adjustContrast(cfg.netspeedColor));
+        weatherView.setTextColor(adjustContrast(cfg.weatherColor));
+        tempInfoView.setTextColor(adjustContrast(cfg.tempInfoColor));
+        powerInfoView.setTextColor(adjustContrast(cfg.powerInfoColor));
+        sysInfoView.setTextColor(adjustContrast(cfg.sysInfoColor));
+        int ct1 = adjustContrast(cfg.customTextColor);
+        int ct2 = adjustContrast(cfg.customTextColor2 != 0 ? cfg.customTextColor2 : ct1);
+        customTextView.setTextColor(ct1);
+        customTextView.setGradientStyle(cfg.customTextGradient, ct1, ct2);
     }
 
     public void triggerClockDemoAnim() {
@@ -449,6 +629,11 @@ public class StatusBarWidgets {
             } catch (Throwable ignored) {
                 dStr = new SimpleDateFormat("dd/MM", curLocale).format(reusableDate);
             }
+            if (cfg.dateShowLunar) {
+                reusableCal.setTimeInMillis(reusableDate.getTime());
+                String lunar = LunarCalendar.formatLunar(reusableCal, cfg.dateLunarFormat);
+                dStr = dStr + " " + lunar;
+            }
             if (!dStr.contentEquals(dateView.getText())) {
                 dateView.setText(dStr);
                 changed = true;
@@ -457,37 +642,10 @@ public class StatusBarWidgets {
         if (changed) notifyUpdated();
     }
 
-    private void updateNetSpeed() {
-        if ("none".equals(cfg.netspeedStyle) || "default".equals(cfg.netspeedStyle)) return;
-        long rx = TrafficStats.getTotalRxBytes();
-        long tx = TrafficStats.getTotalTxBytes();
-        long now = System.currentTimeMillis();
-
-        if (rx == TrafficStats.UNSUPPORTED || tx == TrafficStats.UNSUPPORTED) {
-            if (!lastNetSig.isEmpty()) {
-                lastNetSig = "";
-                netSpeedView.setText("");
-            }
-            return;
-        }
-
-        long rxRate = 0, txRate = 0;
-        if (lastRxBytes >= 0 && lastNetTimeMs > 0 && now > lastNetTimeMs) {
-            long dtMs = now - lastNetTimeMs;
-            rxRate = Math.max(0, (rx - lastRxBytes) * 1000L / dtMs);
-            txRate = Math.max(0, (tx - lastTxBytes) * 1000L / dtMs);
-        }
-        lastRxBytes = rx;
-        lastTxBytes = tx;
-        lastNetTimeMs = now;
-        lastRxRate = rxRate;
-        lastTxRate = txRate;
-        renderNetSpeed(rxRate, txRate);
-    }
-
     private void renderNetSpeed(long rxRate, long txRate) {
         if ("none".equals(cfg.netspeedStyle) || "default".equals(cfg.netspeedStyle)) return;
-        if (cfg.netspeedHideZero && rxRate < 512 && txRate < 512) {
+        long threshBytes = Math.max(512L, cfg.netspeedHideThresholdKb * 1024L);
+        if (cfg.netspeedHideZero && rxRate < threshBytes && txRate < threshBytes) {
             if (netSpeedView.getVisibility() != View.GONE) {
                 netSpeedView.setVisibility(View.GONE);
                 lastNetSig = "GONE";
@@ -499,9 +657,9 @@ public class StatusBarWidgets {
             netSpeedView.setVisibility(View.VISIBLE);
         }
 
-        int baseNetCol = cfg.netspeedColor != 0 ? cfg.netspeedColor : tintColor;
-        int upCol = cfg.netspeedUpColor != 0 ? cfg.netspeedUpColor : baseNetCol;
-        int downCol = cfg.netspeedDownColor != 0 ? cfg.netspeedDownColor : baseNetCol;
+        int baseNetCol = adjustContrast(cfg.netspeedColor);
+        int upCol = cfg.netspeedUpColor != 0 ? adjustContrast(cfg.netspeedUpColor) : baseNetCol;
+        int downCol = cfg.netspeedDownColor != 0 ? adjustContrast(cfg.netspeedDownColor) : baseNetCol;
         String upArr = cfg.netspeedShowArrows ? "▲" : "";
         String dnArr = cfg.netspeedShowArrows ? "▼" : "";
 
@@ -560,12 +718,15 @@ public class StatusBarWidgets {
     }
 
     private String formatCompact(long bps) {
+        String uStyle = cfg.netspeedUnitStyle != null ? cfg.netspeedUnitStyle : "short";
+        String mUnit = "bytes_sec".equals(uStyle) ? "MB/s" : ("per_sec".equals(uStyle) ? "M/s" : "M");
+        String kUnit = "bytes_sec".equals(uStyle) ? "KB/s" : ("per_sec".equals(uStyle) ? "K/s" : "K");
         if (bps >= 1024 * 1024) {
-            return String.format(Locale.US, "%.2fM", bps / (1024f * 1024f));
+            return String.format(Locale.US, "%.2f", bps / (1024f * 1024f)) + mUnit;
         } else if (bps >= 1024 * 10) {
-            return String.format(Locale.US, "%.1fK", bps / 1024f);
+            return String.format(Locale.US, "%.1f", bps / 1024f) + kUnit;
         } else {
-            return String.format(Locale.US, "%.2fK", bps / 1024f);
+            return String.format(Locale.US, "%.2f", bps / 1024f) + kUnit;
         }
     }
 
@@ -614,7 +775,78 @@ public class StatusBarWidgets {
         if (cfg.tempInfoShow && cfg.tempInfoCpu) {
             snap.cpuTemp = readCpuTempCached();
         }
+        if (cfg.sysInfoShow && cfg.sysInfoRam) {
+            readMemInfo(snap);
+        }
+        if (cfg.sysInfoShow && cfg.sysInfoHz) {
+            try {
+                DisplayManager dm = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+                Display d = dm != null ? dm.getDisplay(Display.DEFAULT_DISPLAY) : null;
+                if (d != null) snap.refreshHz = Math.round(d.getRefreshRate());
+            } catch (Throwable ignored) {
+            }
+        }
         return snap;
+    }
+
+    private void readMemInfo(TelemetrySnapshot snap) {
+        try {
+            File f = new File("/proc/meminfo");
+            if (!f.canRead()) return;
+            try (BufferedReader br = new BufferedReader(new FileReader(f))) {
+                String line;
+                int found = 0;
+                while ((line = br.readLine()) != null && found < 2) {
+                    if (line.startsWith("MemTotal:")) {
+                        snap.ramTotalKb = parseFirstLong(line);
+                        found++;
+                    } else if (line.startsWith("MemAvailable:")) {
+                        snap.ramAvailKb = parseFirstLong(line);
+                        found++;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private long parseFirstLong(String s) {
+        long val = 0;
+        boolean started = false;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch >= '0' && ch <= '9') {
+                val = val * 10 + (ch - '0');
+                started = true;
+            } else if (started) {
+                break;
+            }
+        }
+        return val;
+    }
+
+    private int resolveThermalColor(float tempC, boolean isCpu) {
+        if (isCpu) {
+            if (tempC >= 65f) return adjustContrast(0xFFFF5252);
+            if (tempC >= 52f) return adjustContrast(0xFFFFB74D);
+            return adjustContrast(0xFF00E676);
+        } else {
+            if (tempC >= 40f) return adjustContrast(0xFFFF5252);
+            if (tempC >= 36f) return adjustContrast(0xFFFFD54F);
+            return adjustContrast(0xFF00E676);
+        }
+    }
+
+    private int resolvePowerColor(float watt, boolean charging) {
+        if (charging) {
+            if (watt >= 35f) return adjustContrast(0xFFFFD740);
+            if (watt >= 15f) return adjustContrast(0xFF00E5FF);
+            return adjustContrast(0xFF69F0AE);
+        } else {
+            if (watt >= 6.5f) return adjustContrast(0xFFFF7043);
+            if (watt >= 3.5f) return adjustContrast(0xFFFFD54F);
+            return tintColor;
+        }
     }
 
     private void applyTelemetrySnapshot(TelemetrySnapshot snap) {
@@ -623,9 +855,13 @@ public class StatusBarWidgets {
         boolean anyChanged = false;
 
         if (cfg.tempInfoShow) {
-            int baseCol = cfg.tempInfoColor != 0 ? cfg.tempInfoColor : tintColor;
-            int batCol = cfg.tempInfoBatteryColor != 0 ? cfg.tempInfoBatteryColor : baseCol;
-            int cpuCol = cfg.tempInfoCpuColor != 0 ? cfg.tempInfoCpuColor : baseCol;
+            int baseCol = adjustContrast(cfg.tempInfoColor);
+            int batCol = cfg.tempInfoDynamicColor && snap.batTemp > 0f
+                ? resolveThermalColor(snap.batTemp, false)
+                : (cfg.tempInfoBatteryColor != 0 ? adjustContrast(cfg.tempInfoBatteryColor) : baseCol);
+            int cpuCol = cfg.tempInfoDynamicColor && snap.cpuTemp > 0f
+                ? resolveThermalColor(snap.cpuTemp, true)
+                : (cfg.tempInfoCpuColor != 0 ? adjustContrast(cfg.tempInfoCpuColor) : baseCol);
             String unit = cfg.tempInfoUnit != null ? cfg.tempInfoUnit : "°C";
             boolean tTwo = cfg.tempInfoTwoRows && !threeRowCompact;
             String sep = tTwo ? "\n" : " ";
@@ -673,13 +909,14 @@ public class StatusBarWidgets {
                     anyChanged = true;
                 }
             } else {
-                int baseCol = cfg.powerInfoColor != 0 ? cfg.powerInfoColor : tintColor;
-                int currCol = cfg.powerInfoCurrentColor != 0 ? cfg.powerInfoCurrentColor : baseCol;
-                int wattCol = cfg.powerInfoWattColor != 0 ? cfg.powerInfoWattColor : baseCol;
-                boolean pTwo = cfg.powerInfoTwoRows && !threeRowCompact;
-                String sep = pTwo ? "\n" : " ";
                 int absMa = Math.abs(snap.rawSignedMa);
                 float watt = (snap.voltageV > 0f && absMa > 0) ? (absMa * snap.voltageV / 1000f) : snap.powerNowW;
+                int baseCol = adjustContrast(cfg.powerInfoColor);
+                int dynPwrCol = cfg.powerInfoDynamicColor ? resolvePowerColor(watt, isCharging) : 0;
+                int currCol = dynPwrCol != 0 ? dynPwrCol : (cfg.powerInfoCurrentColor != 0 ? adjustContrast(cfg.powerInfoCurrentColor) : baseCol);
+                int wattCol = dynPwrCol != 0 ? dynPwrCol : (cfg.powerInfoWattColor != 0 ? adjustContrast(cfg.powerInfoWattColor) : baseCol);
+                boolean pTwo = cfg.powerInfoTwoRows && !threeRowCompact;
+                String sep = pTwo ? "\n" : " ";
                 String sign = cfg.powerInfoShowSign ? (isCharging ? "+" : "-") : "";
 
                 String curStr = "";
@@ -715,6 +952,51 @@ public class StatusBarWidgets {
                             appendColored(ssb, wattStr, wattCol);
                             powerInfoView.setText(ssb);
                         }
+                    }
+                }
+            }
+        }
+        if (cfg.sysInfoShow) {
+            int baseCol = adjustContrast(cfg.sysInfoColor);
+            int ramCol = cfg.sysInfoRamColor != 0 ? adjustContrast(cfg.sysInfoRamColor) : baseCol;
+            int hzCol = cfg.sysInfoHzColor != 0 ? adjustContrast(cfg.sysInfoHzColor) : baseCol;
+            boolean sTwo = cfg.sysInfoTwoRows && !threeRowCompact;
+            String sep = sTwo ? "\n" : " ";
+
+            String ramStr = "";
+            if (cfg.sysInfoRam && snap.ramTotalKb > 0) {
+                long usedKb = Math.max(0L, snap.ramTotalKb - snap.ramAvailKb);
+                String rm = cfg.sysInfoRamMode != null ? cfg.sysInfoRamMode : "used_pct";
+                if ("free_gb".equals(rm)) {
+                    ramStr = String.format(Locale.US, "%.1fG", snap.ramAvailKb / (1024f * 1024f));
+                } else if ("used_gb".equals(rm)) {
+                    ramStr = String.format(Locale.US, "%.1fG", usedKb / (1024f * 1024f));
+                } else {
+                    int pct = Math.min(100, Math.round(usedKb * 100f / snap.ramTotalKb));
+                    ramStr = "RAM " + pct + "%";
+                }
+            }
+            String hzStr = "";
+            if (cfg.sysInfoHz && snap.refreshHz > 0) {
+                hzStr = snap.refreshHz + "Hz";
+            }
+            String sig = ramStr + '|' + hzStr + '|' + sep + '|' + ramCol + '|' + hzCol;
+            if (!sig.equals(lastSysSig)) {
+                lastSysSig = sig;
+                anyChanged = true;
+                if (ramStr.isEmpty() && hzStr.isEmpty()) {
+                    sysInfoView.setVisibility(View.GONE);
+                } else {
+                    if (sysInfoView.getVisibility() != View.VISIBLE) sysInfoView.setVisibility(View.VISIBLE);
+                    if (ramCol == hzCol || ramStr.isEmpty() || hzStr.isEmpty()) {
+                        sysInfoView.setTextColor(ramStr.isEmpty() ? hzCol : ramCol);
+                        sysInfoView.setText(ramStr.isEmpty() ? hzStr : (hzStr.isEmpty() ? ramStr : (ramStr + sep + hzStr)));
+                    } else {
+                        SpannableStringBuilder ssb = new SpannableStringBuilder();
+                        appendColored(ssb, ramStr, ramCol);
+                        ssb.append(sep);
+                        appendColored(ssb, hzStr, hzCol);
+                        sysInfoView.setText(ssb);
                     }
                 }
             }

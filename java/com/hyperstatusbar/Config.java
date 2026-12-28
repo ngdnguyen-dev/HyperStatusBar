@@ -35,6 +35,7 @@ public class Config {
     public boolean showCenterWhenIsland = true;
     public boolean showOnLockscreen = true;
     public String controlCenterBarMode = "smart"; // smart, hide_all, hide_fake, off
+    public String landscapeMode = "auto_single"; // auto_single, no_cam_gap, keep
     public boolean autoCollapseLeft = true;
     public boolean autoCollapseRight = false;
     public String autoCollapseMode = "auto"; // auto, notif_only
@@ -132,10 +133,14 @@ public class Config {
     public String dateFont = "default";
     public boolean dateCustomFormatEnabled = true;
     public String dateFormat = "EEE d MMM";
+    public boolean dateShowLunar = false;
+    public String dateLunarFormat = "short"; // short, al, full
 
     // Netspeed
     public String netspeedStyle = "two_lines"; // none, one_line, one_line_updown, two_lines
     public boolean netspeedShowArrows = true;
+    public String netspeedUnitStyle = "short"; // short (K/M), per_sec (K/s), bytes_sec (KB/s)
+    public int netspeedHideThresholdKb = 1; // 0..100 KB/s when hideZero=true
     public int netspeedSize = 8;
     public int netspeedSpacing = 2;
     public int netspeedOffsetY = 0;
@@ -189,6 +194,7 @@ public class Config {
     public int tempInfoColor = 0;
     public int tempInfoBatteryColor = 0;
     public int tempInfoCpuColor = 0;
+    public boolean tempInfoDynamicColor = false;
 
     // Block 2: Power (mA + W)
     public boolean powerInfoShow = true;
@@ -208,6 +214,43 @@ public class Config {
     public int powerInfoColor = 0;
     public int powerInfoCurrentColor = 0;
     public int powerInfoWattColor = 0;
+    public boolean powerInfoDynamicColor = false;
+
+    // Block 3: System Info (RAM + Screen Refresh Rate Hz)
+    public boolean sysInfoShow = true;
+    public boolean sysInfoRam = true;
+    public String sysInfoRamMode = "used_pct"; // used_pct, free_gb, used_gb
+    public boolean sysInfoHz = true;
+    public boolean sysInfoTwoRows = true;
+    public int sysInfoLineSpacing = 88;
+    public int sysInfoSize = 8;
+    public boolean sysInfoBold = false;
+    public int sysInfoSpacing = 2;
+    public int sysInfoOffsetY = 0;
+    public int sysInfoColor = 0;
+    public int sysInfoRamColor = 0;
+    public int sysInfoHzColor = 0;
+
+    // Custom Signature / Label Widget (with optional 2-color Gradient!)
+    public boolean customTextShow = true;
+    public String customTextValue = "⚡ HyperOS";
+    public int customTextSize = 10;
+    public String customTextFont = "bold";
+    public int customTextColor = 0xFF00E676;
+    public boolean customTextGradient = true;
+    public int customTextColor2 = 0xFF29B6F6;
+    public int customTextSpacing = 2;
+    public int customTextOffsetY = 0;
+
+    // Visual Style (Text Shadow & Smart Contrast on light apps)
+    public boolean styleTextShadow = false;
+    public int styleShadowStrength = 60; // 20..100
+    public boolean styleSmartContrast = false;
+
+    // Status Bar Gestures (Global)
+    public String gestureSlideAction = "none"; // none, brightness, volume
+    public String gestureDoubleTap = "none";   // none, lock, flashlight, expand_qs
+    public String gestureLongPress = "none";   // none, lock, flashlight, expand_qs
 
     // Notification Icons
     public boolean notifReverseOrder = false;
@@ -279,7 +322,8 @@ public class Config {
 
     private static final String[] PROFILE3_SECTIONS = {
         "signal", "battery", "clock", "date", "netspeed", "weather",
-        "tempInfo", "powerInfo", "notifications", "statusIcons", "iconBg"
+        "tempInfo", "powerInfo", "sysInfo", "customText", "style",
+        "notifications", "statusIcons", "iconBg"
     };
 
     public static Config fromJson(String jsonStr) {
@@ -335,6 +379,7 @@ public class Config {
                 } else if (dr.has("hideControlCenterFakeBar")) {
                     c.controlCenterBarMode = dr.optBoolean("hideControlCenterFakeBar", true) ? "smart" : "off";
                 }
+                c.landscapeMode = dr.optString("landscapeMode", c.landscapeMode);
                 c.autoCollapseLeft = dr.optBoolean("autoCollapseLeft", c.autoCollapseLeft);
                 c.autoCollapseRight = dr.optBoolean("autoCollapseRight", c.autoCollapseRight);
                 c.autoCollapseMode = dr.optString("autoCollapseMode", c.autoCollapseMode);
@@ -441,12 +486,16 @@ public class Config {
                 c.dateFont = dt.optString("font", dt.optBoolean("bold", false) ? "bold" : "default");
                 c.dateCustomFormatEnabled = dt.optBoolean("customFormatEnabled", c.dateCustomFormatEnabled);
                 c.dateFormat = dt.optString("format", c.dateFormat);
+                c.dateShowLunar = dt.optBoolean("showLunar", c.dateShowLunar);
+                c.dateLunarFormat = dt.optString("lunarFormat", c.dateLunarFormat);
             }
 
             JSONObject ns = root.optJSONObject("netspeed");
             if (ns != null) {
                 c.netspeedStyle = ns.optString("style", c.netspeedStyle);
                 c.netspeedShowArrows = ns.optBoolean("showArrows", c.netspeedShowArrows);
+                c.netspeedUnitStyle = ns.optString("unitStyle", c.netspeedUnitStyle);
+                c.netspeedHideThresholdKb = clamp(ns.optInt("hideThresholdKb", c.netspeedHideThresholdKb), 0, 200);
                 c.netspeedSize = clamp(ns.optInt("size", c.netspeedSize), 6, 18);
                 c.netspeedSpacing = clamp(ns.optInt("spacing", c.netspeedSpacing), 0, 30);
                 c.netspeedOffsetY = clamp(ns.optInt("offsetY", c.netspeedOffsetY), -14, 14);
@@ -512,6 +561,7 @@ public class Config {
                 c.tempInfoColor = parseColor(ti.optString("color", ""), c.tempInfoColor);
                 c.tempInfoBatteryColor = parseColor(ti.optString("batteryColor", ""), c.tempInfoBatteryColor);
                 c.tempInfoCpuColor = parseColor(ti.optString("cpuColor", ""), c.tempInfoCpuColor);
+                c.tempInfoDynamicColor = ti.optBoolean("dynamicColor", c.tempInfoDynamicColor);
             }
 
             JSONObject pi = root.optJSONObject("powerInfo");
@@ -533,6 +583,51 @@ public class Config {
                 c.powerInfoColor = parseColor(pi.optString("color", ""), c.powerInfoColor);
                 c.powerInfoCurrentColor = parseColor(pi.optString("currentColor", ""), c.powerInfoCurrentColor);
                 c.powerInfoWattColor = parseColor(pi.optString("wattColor", ""), c.powerInfoWattColor);
+                c.powerInfoDynamicColor = pi.optBoolean("dynamicColor", c.powerInfoDynamicColor);
+            }
+
+            JSONObject sy = root.optJSONObject("sysInfo");
+            if (sy != null) {
+                c.sysInfoShow = sy.optBoolean("show", c.sysInfoShow);
+                c.sysInfoRam = sy.optBoolean("ram", c.sysInfoRam);
+                c.sysInfoRamMode = sy.optString("ramMode", c.sysInfoRamMode);
+                c.sysInfoHz = sy.optBoolean("hz", c.sysInfoHz);
+                c.sysInfoTwoRows = sy.optBoolean("twoRows", c.sysInfoTwoRows);
+                c.sysInfoLineSpacing = clamp(sy.optInt("lineSpacing", c.sysInfoLineSpacing), 60, 130);
+                c.sysInfoSize = clamp(sy.optInt("size", c.sysInfoSize), 6, 16);
+                c.sysInfoBold = sy.optBoolean("bold", c.sysInfoBold);
+                c.sysInfoSpacing = clamp(sy.optInt("spacing", c.sysInfoSpacing), 0, 16);
+                c.sysInfoOffsetY = clamp(sy.optInt("offsetY", c.sysInfoOffsetY), -14, 14);
+                c.sysInfoColor = parseColor(sy.optString("color", ""), c.sysInfoColor);
+                c.sysInfoRamColor = parseColor(sy.optString("ramColor", ""), c.sysInfoRamColor);
+                c.sysInfoHzColor = parseColor(sy.optString("hzColor", ""), c.sysInfoHzColor);
+            }
+
+            JSONObject ct = root.optJSONObject("customText");
+            if (ct != null) {
+                c.customTextShow = ct.optBoolean("show", c.customTextShow);
+                c.customTextValue = ct.optString("text", c.customTextValue);
+                c.customTextSize = clamp(ct.optInt("size", c.customTextSize), 6, 20);
+                c.customTextFont = ct.optString("font", c.customTextFont);
+                c.customTextColor = parseColor(ct.optString("color", ""), c.customTextColor);
+                c.customTextGradient = ct.optBoolean("gradient", c.customTextGradient);
+                c.customTextColor2 = parseColor(ct.optString("color2", ""), c.customTextColor2);
+                c.customTextSpacing = clamp(ct.optInt("spacing", c.customTextSpacing), 0, 24);
+                c.customTextOffsetY = clamp(ct.optInt("offsetY", c.customTextOffsetY), -14, 14);
+            }
+
+            JSONObject sty = root.optJSONObject("style");
+            if (sty != null) {
+                c.styleTextShadow = sty.optBoolean("textShadow", c.styleTextShadow);
+                c.styleShadowStrength = clamp(sty.optInt("shadowStrength", c.styleShadowStrength), 20, 100);
+                c.styleSmartContrast = sty.optBoolean("smartContrast", c.styleSmartContrast);
+            }
+
+            JSONObject ges = root.optJSONObject("gestures");
+            if (ges != null) {
+                c.gestureSlideAction = ges.optString("slideAction", c.gestureSlideAction);
+                c.gestureDoubleTap = ges.optString("doubleTap", c.gestureDoubleTap);
+                c.gestureLongPress = ges.optString("longPress", c.gestureLongPress);
             }
 
             JSONObject nf = root.optJSONObject("notifications");

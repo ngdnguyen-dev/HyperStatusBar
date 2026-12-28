@@ -4,6 +4,7 @@
     "enabled": true,
     "showOnLockscreen": true,
     "controlCenterBarMode": "smart",
+    "landscapeMode": "auto_single",
     "autoCollapseLeft": true,
     "autoCollapseRight": false,
     "autoCollapseMode": "auto",
@@ -118,11 +119,15 @@
     "offsetY": 0,
     "font": "default",
     "customFormatEnabled": true,
-    "format": "EEE d MMM"
+    "format": "EEE d MMM",
+    "showLunar": false,
+    "lunarFormat": "short"
   },
   "netspeed": {
     "style": "two_lines",
     "showArrows": true,
+    "unitStyle": "short",
+    "hideThresholdKb": 1,
     "size": 8,
     "spacing": 2,
     "offsetY": 0,
@@ -175,7 +180,8 @@
     "offsetY": 0,
     "color": "#00000000",
     "batteryColor": "#00000000",
-    "cpuColor": "#00000000"
+    "cpuColor": "#00000000",
+    "dynamicColor": false
   },
   "powerInfo": {
     "show": true,
@@ -194,7 +200,44 @@
     "offsetY": 0,
     "color": "#00000000",
     "currentColor": "#00000000",
-    "wattColor": "#00000000"
+    "wattColor": "#00000000",
+    "dynamicColor": false
+  },
+  "sysInfo": {
+    "show": true,
+    "ram": true,
+    "ramMode": "used_pct",
+    "hz": true,
+    "twoRows": true,
+    "lineSpacing": 88,
+    "size": 8,
+    "bold": false,
+    "spacing": 2,
+    "offsetY": 0,
+    "color": "#00000000",
+    "ramColor": "#00000000",
+    "hzColor": "#00000000"
+  },
+  "customText": {
+    "show": true,
+    "text": "⚡ HyperOS",
+    "size": 10,
+    "font": "bold",
+    "color": "#FF00E676",
+    "gradient": true,
+    "color2": "#FF29B6F6",
+    "spacing": 2,
+    "offsetY": 0
+  },
+  "style": {
+    "textShadow": false,
+    "shadowStrength": 60,
+    "smartContrast": false
+  },
+  "gestures": {
+    "slideAction": "none",
+    "doubleTap": "none",
+    "longPress": "none"
   },
   "notifications": {
     "reverseOrder": false,

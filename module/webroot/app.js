@@ -1,4 +1,6 @@
 const CFG_PATH = "/data/adb/hyperstatusbar/config.json";
+const PRESETS_PATH = "/data/adb/hyperstatusbar/presets.json";
+const BACKUP_PATH = "/sdcard/Download/HyperStatusBar_backup.json";
 const TMP_PATH = "/data/local/tmp/hyperstatusbar_config.json";
 const DEFAULT_PATH = "/data/adb/modules/hyperstatusbar/config.default.json";
 
@@ -13,7 +15,9 @@ const ALL_TILES = [
   { id: "netspeed", icon: "↕", short: "Mạng", color: "#03A9F4" },
   { id: "battery", icon: "🔋", short: "Pin", color: "#00E676" },
   { id: "temp_info", icon: "🌡", short: "Nhiệt", color: "#FF5722" },
-  { id: "power_info", icon: "⚡", short: "mA/W", color: "#FFC107" }
+  { id: "power_info", icon: "⚡", short: "mA/W", color: "#FFC107" },
+  { id: "sys_info", icon: "🧠", short: "RAM/Hz", color: "#00BFA5" },
+  { id: "custom_text", icon: "✨", short: "Chữ ký", color: "#E040FB" }
 ];
 
 const SIGNAL_STYLE_NAMES = {
@@ -32,7 +36,7 @@ const SWATCH_COLORS = [
 const DEFAULT_CONFIG = {
   enabled: true,
   dualRow: {
-    enabled: true, showOnLockscreen: true, controlCenterBarMode: "smart",
+    enabled: true, showOnLockscreen: true, controlCenterBarMode: "smart", landscapeMode: "auto_single",
     autoCollapseLeft: true, autoCollapseRight: false, autoCollapseMode: "auto",
     collapsedScale: 110, collapsedMargin: -1, autoCollapseAnim: true,
     heightPx: 0, marginTop: 0, marginBottom: 2, marginHoriz: 0, marginCorners: 20,
@@ -72,10 +76,10 @@ const DEFAULT_CONFIG = {
   },
   date: {
     show: true, color: "#00000000", size: 10, spacing: 2, offsetY: 0, font: "default",
-    customFormatEnabled: true, format: "EEE d MMM"
+    customFormatEnabled: true, format: "EEE d MMM", showLunar: false, lunarFormat: "short"
   },
   netspeed: {
-    style: "two_lines", showArrows: true, size: 8, spacing: 2, offsetY: 0, verticalHeight: 45,
+    style: "two_lines", showArrows: true, unitStyle: "short", hideThresholdKb: 1, size: 8, spacing: 2, offsetY: 0, verticalHeight: 45,
     color: "#FF2196F3", upColor: "#00000000", downColor: "#00000000", intervalMs: 1000, hideZero: false, font: "default"
   },
   weather: {
@@ -87,12 +91,26 @@ const DEFAULT_CONFIG = {
   tempInfo: {
     show: true, batteryTemp: true, cpuTemp: true, batteryLabel: "Pin ", cpuLabel: "CPU ",
     unit: "°C", batteryDecimal: true, twoRows: true, lineSpacing: 88, size: 8, bold: false,
-    spacing: 2, offsetY: 0, color: "#00000000", batteryColor: "#00000000", cpuColor: "#00000000"
+    spacing: 2, offsetY: 0, color: "#00000000", batteryColor: "#00000000", cpuColor: "#00000000", dynamicColor: false
   },
   powerInfo: {
     show: true, current: true, watt: true, currentUnit: "mA", wattUnit: "W",
     showSign: false, wattDecimal: true, chargingOnly: false, twoRows: true, lineSpacing: 88,
-    size: 8, bold: false, spacing: 2, offsetY: 0, color: "#00000000", currentColor: "#00000000", wattColor: "#00000000"
+    size: 8, bold: false, spacing: 2, offsetY: 0, color: "#00000000", currentColor: "#00000000", wattColor: "#00000000", dynamicColor: false
+  },
+  sysInfo: {
+    show: true, ram: true, ramMode: "used_pct", hz: true, twoRows: true, lineSpacing: 88,
+    size: 8, bold: false, spacing: 2, offsetY: 0, color: "#00000000", ramColor: "#00000000", hzColor: "#00000000"
+  },
+  customText: {
+    show: true, text: "⚡ HyperOS", size: 10, font: "bold", color: "#FF00E676",
+    gradient: true, color2: "#FF29B6F6", spacing: 2, offsetY: 0
+  },
+  style: {
+    textShadow: false, shadowStrength: 60, smartContrast: false
+  },
+  gestures: {
+    slideAction: "none", doubleTap: "none", longPress: "none"
   },
   notifications: { reverseOrder: false, colored: true, color: "#00000000", size: 100, scale: 100, spacing: 0, offsetY: 0 },
   statusIcons: {
@@ -135,7 +153,8 @@ const DEFAULT_LAYOUT3 = {
 
 const PROFILE3_SECTIONS = [
   "signal", "battery", "clock", "date", "netspeed", "weather",
-  "tempInfo", "powerInfo", "notifications", "statusIcons", "iconBg"
+  "tempInfo", "powerInfo", "sysInfo", "customText", "style",
+  "notifications", "statusIcons", "iconBg"
 ];
 const WEATHER_SYNC_ONLY = new Set([
   "weather.autoSync", "weather.source", "weather.city",
@@ -165,6 +184,10 @@ const liveStats = {
   cpuTemp: "54°",
   currentMa: "516mA",
   watt: "2.0W",
+  ramPct: 74,
+  ramFreeGb: 2.9,
+  ramUsedGb: 8.6,
+  refreshHz: 120,
   weather: {
     valid: false,
     tempC: 24,
@@ -377,6 +400,57 @@ function formatPreviewClock(c = cfg) {
   return hStr + sep + mStr + (c.clock.showSeconds ? sep + sStr : "");
 }
 
+function formatPreviewLunarJs(dateObj, mode) {
+  // Exact Ho Ngoc Duc Vietnamese Lunar (UTC+7)
+  const PI = Math.PI, TZ = 7;
+  const jd = (dd, mm, yy) => {
+    const a = Math.floor((14 - mm) / 12), y = yy + 4800 - a, m = mm + 12 * a - 3;
+    let j = dd + Math.floor((153 * m + 2) / 5) + 365 * y + Math.floor(y / 4) - Math.floor(y / 100) + Math.floor(y / 400) - 32045;
+    if (j < 2299161) j = dd + Math.floor((153 * m + 2) / 5) + 365 * y + Math.floor(y / 4) - 32083;
+    return j;
+  };
+  const nm = (k) => {
+    const T = k / 1236.85, T2 = T * T, T3 = T2 * T, dr = PI / 180;
+    let J = 2415020.75933 + 29.53058868 * k + 0.0001178 * T2 - 0.000000155 * T3 + 0.00033 * Math.sin((166.56 + 132.87 * T - 0.009173 * T2) * dr);
+    const M = 359.2242 + 29.10535608 * k - 0.0000333 * T2 - 0.00000347 * T3;
+    const Mp = 306.0253 + 385.81691806 * k + 0.0107306 * T2 + 0.00001236 * T3;
+    const F = 21.2964 + 390.67050646 * k - 0.0016528 * T2 - 0.00000239 * T3;
+    let C = (0.1734 - 0.000393 * T) * Math.sin(M * dr) + 0.0021 * Math.sin(2 * dr * M) - 0.4068 * Math.sin(Mp * dr) + 0.0161 * Math.sin(dr * 2 * Mp) - 0.0004 * Math.sin(dr * 3 * Mp) + 0.0104 * Math.sin(dr * 2 * F) - 0.0051 * Math.sin(dr * (M + Mp)) - 0.0074 * Math.sin(dr * (M - Mp)) + 0.0004 * Math.sin(dr * (2 * F + M)) - 0.0004 * Math.sin(dr * (2 * F - M)) - 0.0006 * Math.sin(dr * (2 * F + Mp)) + 0.0010 * Math.sin(dr * (2 * F - Mp)) + 0.0005 * Math.sin(dr * (2 * Mp + M));
+    const dt = T < -11 ? (0.001 + 0.000839 * T + 0.0002261 * T2 - 0.00000845 * T3 - 0.000000081 * T * T3) : (-0.000278 + 0.000265 * T + 0.000262 * T2);
+    return Math.floor(J + C - dt + 0.5 + TZ / 24);
+  };
+  const sunSec = (dn) => {
+    const T = (dn - 0.5 - TZ / 24 - 2451545) / 36525, T2 = T * T, dr = PI / 180;
+    const M = 357.52910 + 35999.05030 * T - 0.0001559 * T2 - 0.00000048 * T * T2;
+    const L0 = 280.46645 + 36000.76983 * T + 0.0003032 * T2;
+    const DL = (1.914600 - 0.004817 * T - 0.000014 * T2) * Math.sin(dr * M) + (0.019993 - 0.000101 * T) * Math.sin(dr * 2 * M) + 0.000290 * Math.sin(dr * 3 * M);
+    let L = (L0 + DL) * dr; L -= PI * 2 * Math.floor(L / (PI * 2));
+    return Math.floor(L / PI * 6);
+  };
+  const lm11 = (yy) => {
+    const k = Math.floor((jd(31, 12, yy) - 2415021) / 29.530588853);
+    let m = nm(k); if (sunSec(m) >= 9) m = nm(k - 1); return m;
+  };
+  const dn = jd(dateObj.getDate(), dateObj.getMonth() + 1, dateObj.getFullYear());
+  const k = Math.floor((dn - 2415021.076998695) / 29.530588853);
+  let ms = nm(k + 1); if (ms > dn) ms = nm(k);
+  let a11 = lm11(dateObj.getFullYear()), b11 = a11;
+  if (a11 >= ms) a11 = lm11(dateObj.getFullYear() - 1); else b11 = lm11(dateObj.getFullYear() + 1);
+  const ld = dn - ms + 1, diff = Math.floor((ms - a11) / 29);
+  let lm = diff + 11, leap = false;
+  if (b11 - a11 > 365) {
+    const k0 = Math.floor((a11 - 2415021.076998695) / 29.530588853 + 0.5);
+    let last = 0, i = 1, arc = sunSec(nm(k0 + i));
+    while (arc !== last && i < 14) { last = arc; i++; arc = sunSec(nm(k0 + i)); }
+    if (diff >= i - 1) { lm = diff + 10; if (diff === i - 1) leap = true; }
+  }
+  if (lm > 12) lm -= 12;
+  const dm = `${ld}/${lm}${leap ? "N" : ""}`;
+  if (mode === "al") return `(${dm} ÂL)`;
+  if (mode === "full") return `${dm} ÂL`;
+  return `• ${dm}`;
+}
+
 function formatPreviewDate(c = cfg) {
   const now = new Date();
   const daysShort = ["CN", "Th 2", "Th 3", "Th 4", "Th 5", "Th 6", "Th 7"];
@@ -385,10 +459,13 @@ function formatPreviewDate(c = cfg) {
   const m = now.getMonth() + 1;
   const y = String(now.getFullYear()).slice(-2);
   const fmt = (c.date.customFormatEnabled && c.date.format) ? c.date.format : "EEE d MMM";
-  if (fmt.includes("EEEE")) return `${daysFull[now.getDay()]} ${d} Thg ${m}`;
-  if (fmt.includes("EEE")) return `${daysShort[now.getDay()]} ${d} Thg ${m}`;
-  if (fmt.includes("yy")) return `${String(d).padStart(2,"0")}/${String(m).padStart(2,"0")}/${y}`;
-  return `${String(d).padStart(2,"0")}/${String(m).padStart(2,"0")}`;
+  let out;
+  if (fmt.includes("EEEE")) out = `${daysFull[now.getDay()]} ${d} Thg ${m}`;
+  else if (fmt.includes("EEE")) out = `${daysShort[now.getDay()]} ${d} Thg ${m}`;
+  else if (fmt.includes("yy")) out = `${String(d).padStart(2,"0")}/${String(m).padStart(2,"0")}/${y}`;
+  else out = `${String(d).padStart(2,"0")}/${String(m).padStart(2,"0")}`;
+  if (c.date.showLunar) out += " " + formatPreviewLunarJs(now, c.date.lunarFormat || "short");
+  return out;
 }
 
 function buildSignalSvg(baseTint, c = cfg) {
@@ -573,9 +650,13 @@ function buildBatteryHtml(baseTint, c = cfg) {
 
 function buildTempInfoHtml(baseTint, compact1Line = false, c = cfg) {
   if (!c.tempInfo || !c.tempInfo.show) return "";
+  const batNum = parseFloat(liveStats.batTemp) || 38.5;
+  const cpuNum = parseFloat(liveStats.cpuTemp) || 51;
   const baseCol = argbToCss(c.tempInfo.color, baseTint);
-  const batCol = argbToCss(c.tempInfo.batteryColor, baseCol);
-  const cpuCol = argbToCss(c.tempInfo.cpuColor, baseCol);
+  const dynBat = batNum >= 40 ? "#FF5252" : (batNum >= 36 ? "#FFD54F" : "#00E676");
+  const dynCpu = cpuNum >= 65 ? "#FF5252" : (cpuNum >= 52 ? "#FFB74D" : "#00E676");
+  const batCol = c.tempInfo.dynamicColor ? dynBat : argbToCss(c.tempInfo.batteryColor, baseCol);
+  const cpuCol = c.tempInfo.dynamicColor ? dynCpu : argbToCss(c.tempInfo.cpuColor, baseCol);
   const twoRows = c.tempInfo.twoRows && !compact1Line;
   const fs = compact1Line ? Math.min(c.tempInfo.size || 8, 8.5) : ((twoRows && cfg.dualRow.enabled) ? Math.min(c.tempInfo.size || 8, 9.0) : (c.tempInfo.size || 8));
   const unit = c.tempInfo.unit ?? "°C";
@@ -584,13 +665,11 @@ function buildTempInfoHtml(baseTint, compact1Line = false, c = cfg) {
   const dy = (c.tempInfo.offsetY || 0) * 0.5;
   const parts = [];
   if (c.tempInfo.batteryTemp) {
-    const num = parseFloat(liveStats.batTemp) || 38.5;
-    const val = c.tempInfo.batteryDecimal === false ? Math.round(num) : num.toFixed(1);
+    const val = c.tempInfo.batteryDecimal === false ? Math.round(batNum) : batNum.toFixed(1);
     parts.push(`<span style="color:${batCol}">${c.tempInfo.batteryLabel ?? "Pin "}${val}${unit}</span>`);
   }
   if (c.tempInfo.cpuTemp) {
-    const num = parseFloat(liveStats.cpuTemp) || 51;
-    parts.push(`<span style="color:${cpuCol}">${c.tempInfo.cpuLabel ?? "CPU "}${Math.round(num)}${unit}</span>`);
+    parts.push(`<span style="color:${cpuCol}">${c.tempInfo.cpuLabel ?? "CPU "}${Math.round(cpuNum)}${unit}</span>`);
   }
   if (parts.length === 0) return "";
   if (!twoRows || parts.length === 1) {
@@ -601,9 +680,13 @@ function buildTempInfoHtml(baseTint, compact1Line = false, c = cfg) {
 
 function buildPowerInfoHtml(baseTint, compact1Line = false, c = cfg) {
   if (!c.powerInfo || !c.powerInfo.show) return "";
+  const wNum = parseFloat(liveStats.watt) || 1.8;
   const baseCol = argbToCss(c.powerInfo.color, baseTint);
-  const currCol = argbToCss(c.powerInfo.currentColor, baseCol);
-  const wattCol = argbToCss(c.powerInfo.wattColor, baseCol);
+  const dynPwr = liveStats.charging
+    ? (wNum >= 35 ? "#FFD740" : (wNum >= 15 ? "#00E5FF" : "#69F0AE"))
+    : (wNum >= 6.5 ? "#FF7043" : (wNum >= 3.5 ? "#FFD54F" : baseTint));
+  const currCol = c.powerInfo.dynamicColor ? dynPwr : argbToCss(c.powerInfo.currentColor, baseCol);
+  const wattCol = c.powerInfo.dynamicColor ? dynPwr : argbToCss(c.powerInfo.wattColor, baseCol);
   const twoRows = c.powerInfo.twoRows && !compact1Line;
   const fs = compact1Line ? Math.min(c.powerInfo.size || 8, 8.5) : ((twoRows && cfg.dualRow.enabled) ? Math.min(c.powerInfo.size || 8, 9.0) : (c.powerInfo.size || 8));
   const fw = c.powerInfo.bold ? 700 : 500;
@@ -618,9 +701,8 @@ function buildPowerInfoHtml(baseTint, compact1Line = false, c = cfg) {
     parts.push(`<span style="color:${currCol}">${cStr}</span>`);
   }
   if (c.powerInfo.watt) {
-    const w = parseFloat(liveStats.watt) || 1.8;
     const wu = c.powerInfo.wattUnit ?? "W";
-    const wStr = (c.powerInfo.wattDecimal === false ? Math.round(w) : w.toFixed(1)) + wu;
+    const wStr = (c.powerInfo.wattDecimal === false ? Math.round(wNum) : wNum.toFixed(1)) + wu;
     parts.push(`<span style="color:${wattCol}">${wStr}</span>`);
   }
   if (parts.length === 0) return "";
@@ -628,6 +710,47 @@ function buildPowerInfoHtml(baseTint, compact1Line = false, c = cfg) {
     return `<span class="pv-item" style="font-size:${fs}px;font-weight:${fw};gap:3px;transform:translateY(${dy}px)">${parts.join("")}</span>`;
   }
   return `<span class="pv-two-line" style="font-size:${fs}px;font-weight:${fw};line-height:${lh};transform:translateY(${dy}px)">${parts.join("")}</span>`;
+}
+
+function buildSysInfoHtml(baseTint, compact1Line = false, c = cfg) {
+  if (!c.sysInfo || !c.sysInfo.show) return "";
+  const baseCol = argbToCss(c.sysInfo.color, baseTint);
+  const ramCol = argbToCss(c.sysInfo.ramColor, baseCol);
+  const hzCol = argbToCss(c.sysInfo.hzColor, baseCol);
+  const twoRows = c.sysInfo.twoRows && !compact1Line;
+  const fs = compact1Line ? Math.min(c.sysInfo.size || 8, 8.5) : ((twoRows && cfg.dualRow.enabled) ? Math.min(c.sysInfo.size || 8, 9.0) : (c.sysInfo.size || 8));
+  const fw = c.sysInfo.bold ? 700 : 500;
+  const lh = ((c.sysInfo.lineSpacing || 88) / 100 + 0.1).toFixed(2);
+  const dy = (c.sysInfo.offsetY || 0) * 0.5;
+  const parts = [];
+  if (c.sysInfo.ram) {
+    const rm = c.sysInfo.ramMode || "used_pct";
+    const rTxt = rm === "free_gb" ? `${liveStats.ramFreeGb.toFixed(1)}G`
+      : (rm === "used_gb" ? `${liveStats.ramUsedGb.toFixed(1)}G` : `RAM ${liveStats.ramPct}%`);
+    parts.push(`<span style="color:${ramCol}">${rTxt}</span>`);
+  }
+  if (c.sysInfo.hz) {
+    parts.push(`<span style="color:${hzCol}">${liveStats.refreshHz}Hz</span>`);
+  }
+  if (parts.length === 0) return "";
+  if (!twoRows || parts.length === 1) {
+    return `<span class="pv-item" style="font-size:${fs}px;font-weight:${fw};gap:3px;transform:translateY(${dy}px)">${parts.join("")}</span>`;
+  }
+  return `<span class="pv-two-line" style="font-size:${fs}px;font-weight:${fw};line-height:${lh};transform:translateY(${dy}px)">${parts.join("")}</span>`;
+}
+
+function buildCustomTextHtml(baseTint, c = cfg) {
+  if (!c.customText || !c.customText.show) return "";
+  const txt = (c.customText.text || "").trim();
+  if (!txt) return "";
+  const safe = txt.replace(/[&<>]/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[m]));
+  const c1 = argbToCss(c.customText.color, baseTint);
+  const c2 = argbToCss(c.customText.color2, c1);
+  const dy = (c.customText.offsetY || 0) * 0.5;
+  if (c.customText.gradient) {
+    return `<span class="pv-item pv-grad-text" style="font-size:${c.customText.size || 10}px;${fontStyleCss(c.customText.font)}background:linear-gradient(90deg,${c1},${c2});transform:translateY(${dy}px)">${safe}</span>`;
+  }
+  return `<span class="pv-item" style="font-size:${c.customText.size || 10}px;color:${c1};${fontStyleCss(c.customText.font)}transform:translateY(${dy}px)">${safe}</span>`;
 }
 
 function renderSlotPreview(slot, baseTint, compact1Line = false, c = cfg) {
@@ -697,25 +820,31 @@ function renderSlotPreview(slot, baseTint, compact1Line = false, c = cfg) {
       const showArr = c.netspeed.showArrows !== false;
       const upA = showArr ? "▲" : "";
       const dnA = showArr ? "▼" : "";
+      const uSt = c.netspeed.unitStyle || "short";
+      const kU = uSt === "bytes_sec" ? "KB/s" : (uSt === "per_sec" ? "K/s" : "K");
       const twoLines = c.netspeed.style === "two_lines" && !compact1Line;
       const fs = compact1Line ? Math.min(c.netspeed.size, 8.5) : ((twoLines && cfg.dualRow.enabled) ? Math.min(c.netspeed.size, 8.8) : c.netspeed.size);
       const lh = (0.85 + (c.netspeed.verticalHeight / 100) * 0.35).toFixed(2);
       const dy = (c.netspeed.offsetY || 0) * 0.5;
       if (twoLines) {
-        return `<span class="pv-two-line" style="font-size:${fs}px;line-height:${lh};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)"><span style="color:${upCol}">14.4K${upA}</span><span style="color:${dnCol}">15.6K${dnA}</span></span>`;
+        return `<span class="pv-two-line" style="font-size:${fs}px;line-height:${lh};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)"><span style="color:${upCol}">14.4${kU}${upA}</span><span style="color:${dnCol}">15.6${kU}${dnA}</span></span>`;
       }
       if (c.netspeed.style === "one_line_updown") {
-        return `<span class="pv-item" style="font-size:${fs}px;gap:3px;${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)"><span style="color:${upCol}">14.4K${upA}</span><span style="color:${dnCol}">15.6K${dnA}</span></span>`;
+        return `<span class="pv-item" style="font-size:${fs}px;gap:3px;${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)"><span style="color:${upCol}">14.4${kU}${upA}</span><span style="color:${dnCol}">15.6${kU}${dnA}</span></span>`;
       }
       if (compact1Line && c.netspeed.style === "two_lines") {
-        return `<span class="pv-item" style="font-size:${fs}px;color:${dnCol};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)">15.6K${dnA}</span>`;
+        return `<span class="pv-item" style="font-size:${fs}px;color:${dnCol};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)">15.6${kU}${dnA}</span>`;
       }
-      return `<span class="pv-item" style="font-size:${fs}px;color:${col};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)">30.0K${dnA}</span>`;
+      return `<span class="pv-item" style="font-size:${fs}px;color:${col};${fontStyleCss(c.netspeed.font)}transform:translateY(${dy}px)">30.0${kU}${dnA}</span>`;
     }
     case "temp_info":
       return buildTempInfoHtml(baseTint, compact1Line, c);
     case "power_info":
       return buildPowerInfoHtml(baseTint, compact1Line, c);
+    case "sys_info":
+      return buildSysInfoHtml(baseTint, compact1Line, c);
+    case "custom_text":
+      return buildCustomTextHtml(baseTint, c);
     case "battery":
       return buildBatteryHtml(baseTint, c);
     default:
@@ -786,6 +915,12 @@ function renderLivePreview() {
   const padTop = Math.round(topMVal * 0.35) + (c.battery.barEnabled && c.battery.barStyle !== "bottom" ? c.battery.barThickness + 1 : 0);
   const padBot = Math.round(botMVal * 0.35) + (c.battery.barEnabled && c.battery.barStyle === "bottom" ? c.battery.barThickness + 1 : 0);
   content.style.padding = `${padTop}px ${baseH}px ${padBot}px ${baseH}px`;
+  if (c.style && c.style.textShadow) {
+    const a = Math.max(0.18, Math.min(0.92, (c.style.shadowStrength || 60) / 100)).toFixed(2);
+    content.style.textShadow = pvLightMode ? `0 1px 2px rgba(255,255,255,${a})` : `0 1px 2.5px rgba(0,0,0,${a})`;
+  } else {
+    content.style.textShadow = "none";
+  }
 
   const r1L = Math.round((cfg.dualRow.row1MarginLeft ?? 18) * 0.45);
   const r1R = Math.round((cfg.dualRow.row1MarginRight ?? 18) * 0.45);
@@ -811,6 +946,8 @@ function renderLivePreview() {
     battery: c.battery.iconSpacing || 0,
     temp_info: c.tempInfo.spacing || 0,
     power_info: c.powerInfo.spacing || 0,
+    sys_info: (c.sysInfo && c.sysInfo.spacing) || 0,
+    custom_text: (c.customText && c.customText.spacing) || 0,
     netspeed: c.netspeed.spacing || 0,
     clock: c.clock.spacing || 0,
     date: c.date.spacing || 0,
@@ -1756,6 +1893,7 @@ function navigate(pageId) {
   syncBoard3Mount();
   if (pageId === "other") loadSystemStates();
   if (pageId === "weather") pollSyncedWeather();
+  if (pageId === "presets") loadPersonalPresetsInfo();
   if (pageId === "island" && !pvIslandOn) setPvIslandState(true);
 }
 
@@ -1842,10 +1980,10 @@ function initColorPicker() {
 
 // ==================== ĐỌC THÔNG SỐ THẬT CỦA MÁY CHO PREVIEW ====================
 async function pollRealDeviceStats() {
-  const res = await ksuExec(`cat /sys/class/power_supply/battery/uevent 2>/dev/null | grep -E 'CAPACITY|TEMP|CURRENT_NOW|VOLTAGE_NOW|STATUS'; echo CPU=$(cat /sys/class/thermal/thermal_zone48/temp 2>/dev/null || cat /sys/class/thermal/thermal_zone1/temp 2>/dev/null)`);
+  const res = await ksuExec(`cat /sys/class/power_supply/battery/uevent 2>/dev/null | grep -E 'CAPACITY|TEMP|CURRENT_NOW|VOLTAGE_NOW|STATUS'; echo CPU=$(cat /sys/class/thermal/thermal_zone48/temp 2>/dev/null || cat /sys/class/thermal/thermal_zone1/temp 2>/dev/null); grep -E 'MemTotal|MemAvailable' /proc/meminfo 2>/dev/null`);
   if (res.errno === 0 && res.stdout) {
     const lines = res.stdout.split("\n");
-    let curr = 0, volt = 0;
+    let curr = 0, volt = 0, memTot = 0, memAv = 0;
     for (const l of lines) {
       if (l.startsWith("POWER_SUPPLY_CAPACITY=")) liveStats.batPct = parseInt(l.split("=")[1], 10) || liveStats.batPct;
       if (l.startsWith("POWER_SUPPLY_STATUS=")) liveStats.charging = l.includes("Charging") || l.includes("Full");
@@ -1864,8 +2002,15 @@ async function pollRealDeviceStats() {
         if (c > 1000) c /= 1000;
         if (c > 15 && c < 120) liveStats.cpuTemp = Math.round(c) + "°";
       }
+      if (l.startsWith("MemTotal:")) memTot = parseInt(l.replace(/\D+/g, ""), 10) || 0;
+      if (l.startsWith("MemAvailable:")) memAv = parseInt(l.replace(/\D+/g, ""), 10) || 0;
     }
     if (volt > 0 && curr > 0) liveStats.watt = ((curr * volt) / 1000).toFixed(1) + "W";
+    if (memTot > 0 && memAv > 0) {
+      liveStats.ramFreeGb = memAv / (1024 * 1024);
+      liveStats.ramUsedGb = Math.max(0, memTot - memAv) / (1024 * 1024);
+      liveStats.ramPct = Math.min(100, Math.round(((memTot - memAv) / memTot) * 100));
+    }
     renderLivePreview();
   }
   await pollSyncedWeather();
@@ -2073,9 +2218,9 @@ function bindAll() {
       let val = el.type === "checkbox" ? el.checked : ((el.type === "range" || el.dataset.num === "1") ? Number(el.value) : el.value);
       const effP = effectivePath(p);
       setPath(cfg, effP, val);
-      // Nếu đang chỉnh hồ sơ 3 dòng và tự đổi số dòng của Mạng / Nhiệt độ / mA-W -> tự tắt ép 1 dòng gọn để áp dụng đúng!
+      // Nếu đang chỉnh hồ sơ 3 dòng và tự đổi số dòng của Mạng / Nhiệt độ / mA-W / RAM -> tự tắt ép 1 dòng gọn để áp dụng đúng!
       if (editingProfile === "3row" && cfg.island && cfg.island.compactSingleLine
-          && (p === "netspeed.style" || p === "tempInfo.twoRows" || p === "powerInfo.twoRows")) {
+          && (p === "netspeed.style" || p === "tempInfo.twoRows" || p === "powerInfo.twoRows" || p === "sysInfo.twoRows")) {
         cfg.island.compactSingleLine = false;
         document.querySelectorAll('[data-path="island.compactSingleLine"]').forEach((cb) => { cb.checked = false; });
         showToast("Đã tự tắt 'Ép 1 dòng gọn' để dùng đúng số dòng bạn chọn cho 3 dòng!");
@@ -2125,6 +2270,26 @@ function bindAll() {
       scheduleLiveSync(true, false, 0);
     };
   });
+
+  document.querySelectorAll("[data-ctext]").forEach((btn) => {
+    btn.onclick = () => {
+      setPath(cfg, effectivePath("customText.text"), btn.dataset.ctext);
+      renderAll();
+      scheduleLiveSync(true, false, 0);
+    };
+  });
+
+  document.querySelectorAll("[data-theme-preset]").forEach((btn) => {
+    btn.onclick = () => applyBuiltInPreset(btn.dataset.themePreset);
+  });
+  document.querySelectorAll("[data-save-slot]").forEach((btn) => {
+    btn.onclick = () => savePersonalSlot(btn.dataset.saveSlot);
+  });
+  document.querySelectorAll("[data-load-slot]").forEach((btn) => {
+    btn.onclick = () => loadPersonalSlot(btn.dataset.loadSlot);
+  });
+  document.getElementById("btnExportBackup")?.addEventListener("click", exportBackupFile);
+  document.getElementById("btnImportBackup")?.addEventListener("click", importBackupFile);
 
   document.getElementById("btnTileClose").onclick = () => document.getElementById("tileModal").classList.add("hidden");
   document.querySelectorAll("[data-move]").forEach((btn) => {
@@ -2307,6 +2472,126 @@ setInterval(() => {
   renderLivePreview();
   if (changed) triggerPreviewClockAnim();
 }, 1000);
+
+// ==================== PRESET DỰNG SẴN, Ô CÁ NHÂN & SAO LƯU ====================
+function applyBuiltInPreset(id) {
+  const next = structuredClone(DEFAULT_CONFIG);
+  if (id === "ios_clean") {
+    next.layout = { topLeft: ["clock"], bottomLeft: ["notifications"], topRight: ["status_icons", "wifi", "mobile", "battery"], bottomRight: ["netspeed"], center: [] };
+    next.clock.color = "#00000000"; next.clock.font = "bold"; next.clock.size = 13; next.clock.showSeconds = false;
+    next.date.show = false;
+    next.signal.style = "ios";
+    next.tempInfo.show = false; next.powerInfo.show = false;
+    next.netspeed.style = "one_line"; next.netspeed.showArrows = false; next.netspeed.color = "#00000000";
+    next.battery.barEnabled = false;
+    next.island.layout3 = { row1Left: ["clock"], row2Left: ["notifications"], row3Left: [], row1Right: ["mobile", "wifi", "battery"], row2Right: ["status_icons"], row3Right: ["netspeed"] };
+  } else if (id === "gaming_pro") {
+    next.layout = { topLeft: ["clock", "date"], bottomLeft: ["notifications", "sys_info"], topRight: ["status_icons", "wifi", "mobile", "battery"], bottomRight: ["temp_info", "power_info", "netspeed"], center: [] };
+    next.clock.color = "#FF00E676"; next.clock.showSeconds = true;
+    next.tempInfo.dynamicColor = true; next.powerInfo.dynamicColor = true;
+    next.sysInfo.show = true; next.sysInfo.ram = true; next.sysInfo.hz = true; next.sysInfo.ramColor = "#FF29B6F6"; next.sysInfo.hzColor = "#FFFFD740";
+    next.netspeed.unitStyle = "per_sec"; next.netspeed.upColor = "#FFFF80AB"; next.netspeed.downColor = "#FF00E676";
+    next.style.textShadow = true; next.style.shadowStrength = 70;
+    next.island.layout3 = { row1Left: ["clock"], row2Left: ["sys_info"], row3Left: ["notifications"], row1Right: ["mobile", "wifi", "battery"], row2Right: ["temp_info", "power_info"], row3Right: ["netspeed", "status_icons"] };
+  } else if (id === "neon_cyber") {
+    next.layout = { topLeft: ["clock", "custom_text"], bottomLeft: ["date", "notifications"], topRight: ["status_icons", "wifi", "mobile", "battery"], bottomRight: ["temp_info", "power_info", "netspeed"], center: [] };
+    next.clock.color = "#FF00E5FF"; next.clock.font = "bold";
+    next.customText.show = true; next.customText.text = "⚡ HYPER"; next.customText.gradient = true; next.customText.color = "#FF00E676"; next.customText.color2 = "#FFE040FB";
+    next.tempInfo.dynamicColor = true; next.powerInfo.dynamicColor = true;
+    next.netspeed.upColor = "#FFE040FB"; next.netspeed.downColor = "#FF00E5FF";
+    next.iconBg.enabled = true; next.iconBg.color = "#660A1224"; next.iconBg.cornerRadius = 10;
+    next.style.textShadow = true; next.style.shadowStrength = 75;
+    next.battery.barEnabled = true; next.battery.barGradient = true;
+    next.island.layout3 = { row1Left: ["clock"], row2Left: ["custom_text"], row3Left: ["notifications"], row1Right: ["mobile", "wifi", "battery"], row2Right: ["temp_info", "power_info"], row3Right: ["netspeed", "status_icons"] };
+  } else if (id === "minimal_1row") {
+    next.dualRow.enabled = false;
+    next.layout = { topLeft: ["clock", "notifications"], bottomLeft: [], topRight: ["netspeed", "wifi", "mobile", "battery"], bottomRight: [], center: [] };
+    next.clock.color = "#00000000"; next.clock.size = 14;
+    next.netspeed.style = "one_line"; next.netspeed.showArrows = false;
+    next.battery.barEnabled = false;
+  }
+  // Keep user's weather location coords & sync settings intact!
+  next.weather.city = cfg.weather.city || "";
+  next.weather.lat = cfg.weather.lat || 0;
+  next.weather.lon = cfg.weather.lon || 0;
+  cfg = next;
+  copy2RowTo3Row();
+  renderAll();
+  scheduleLiveSync(false, false, 0);
+  const names = { hyper_pro: "HyperOS Pro", ios_clean: "iOS Tối giản", gaming_pro: "Gaming Telemetry", neon_cyber: "Neon Cyber Gradient", minimal_1row: "Siêu gọn 1 hàng" };
+  showToast("Đã áp dụng bộ giao diện: " + (names[id] || id));
+}
+
+async function readPersonalPresetsObj() {
+  const res = await ksuExec(`cat "${PRESETS_PATH}" 2>/dev/null`);
+  if (res.errno === 0 && res.stdout && res.stdout.trim().startsWith("{")) {
+    try { return JSON.parse(res.stdout.trim()); } catch (_) {}
+  }
+  return {};
+}
+
+async function loadPersonalPresetsInfo() {
+  const data = await readPersonalPresetsObj();
+  [1, 2, 3].forEach((n) => {
+    const sub = document.getElementById("slotSub" + n);
+    if (!sub) return;
+    const item = data["slot" + n];
+    sub.textContent = item && item.savedAt ? `Đã lưu lúc ${item.savedAt}` : "Chưa lưu";
+  });
+}
+
+async function savePersonalSlot(n) {
+  const data = await readPersonalPresetsObj();
+  const now = new Date();
+  const ts = `${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")} ${now.getDate()}/${now.getMonth()+1}`;
+  data["slot" + n] = { savedAt: ts, config: structuredClone(cfg) };
+  const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(data))));
+  const res = await ksuExec(`mkdir -p /data/adb/hyperstatusbar && printf '%s' '${b64}' | base64 -d > "${PRESETS_PATH}" && chmod 0644 "${PRESETS_PATH}"`);
+  if (res.errno === 0) {
+    loadPersonalPresetsInfo();
+    showToast(`Đã lưu toàn bộ cấu hình vào Ô cá nhân #${n}!`);
+  } else {
+    showToast("Lỗi lưu Ô cá nhân #" + n);
+  }
+}
+
+async function loadPersonalSlot(n) {
+  const data = await readPersonalPresetsObj();
+  const item = data["slot" + n];
+  if (!item || !item.config) {
+    showToast(`Ô cá nhân #${n} đang trống!`);
+    return;
+  }
+  cfg = deepMerge(structuredClone(DEFAULT_CONFIG), item.config);
+  ensureProfile3();
+  renderAll();
+  await saveAndApply(true, false, false);
+  showToast(`Đã nạp Ô cá nhân #${n} thành công!`);
+}
+
+async function exportBackupFile() {
+  const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(cfg, null, 2))));
+  const res = await ksuExec(`mkdir -p /sdcard/Download && printf '%s' '${b64}' | base64 -d > "${BACKUP_PATH}"`);
+  showToast(res.errno === 0 ? "Đã xuất sao lưu: Download/HyperStatusBar_backup.json" : "Lỗi xuất file sao lưu!");
+}
+
+async function importBackupFile() {
+  const res = await ksuExec(`cat "${BACKUP_PATH}" 2>/dev/null`);
+  if (res.errno !== 0 || !res.stdout || !res.stdout.trim().startsWith("{")) {
+    showToast("Không tìm thấy file Download/HyperStatusBar_backup.json!");
+    return;
+  }
+  try {
+    const parsed = JSON.parse(res.stdout.trim());
+    cfg = deepMerge(structuredClone(DEFAULT_CONFIG), parsed);
+    ensureProfile3();
+    renderAll();
+    await saveAndApply(true, false, false);
+    showToast("Đã khôi phục toàn bộ cấu hình 2 dòng + 3 dòng!");
+  } catch (_) {
+    showToast("File sao lưu bị lỗi định dạng JSON!");
+  }
+}
 
 initColorPicker();
 bindAll();

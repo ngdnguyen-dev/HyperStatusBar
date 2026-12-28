@@ -194,6 +194,9 @@ public class StatusBarController {
     private WeatherAnimView weatherAnimView;
     private WeatherSyncManager weatherSyncManager;
     private SignalMonitor signalMonitor;
+    private StatusBarGestureHandler gestureHandler;
+    private boolean isLandscape = false;
+    private boolean statusBarOrientHooked = false;
 
     // Stock views inside MiuiPhoneStatusBarView
     private View stockClock;
@@ -317,6 +320,8 @@ public class StatusBarController {
                 dualSignalView.updateSignal(s1, s2, has2, d1, d2, net);
                 invalidateKeyguardMirror();
             });
+            gestureHandler = new StatusBarGestureHandler(app, mainHandler);
+            gestureHandler.applyConfig(cfg);
             widgets.start();
             weatherSyncManager.applyConfig(cfg);
             weatherSyncManager.start();
@@ -987,11 +992,13 @@ public class StatusBarController {
                 Log.i(TAG, "Attached to " + found.getClass().getName());
                 statusBarRoot = found;
                 statusBarPreDrawHooked = false;
+                statusBarOrientHooked = false;
                 if (originalStatusBarHeight <= 0 && found.getLayoutParams() != null) {
                     originalStatusBarHeight = found.getLayoutParams().height;
                 }
                 discoverStockViews(found);
                 installStatusBarPreDrawGuard();
+                installLandscapeOrientationGuard(found);
                 needApply = true;
             }
         }
@@ -1259,8 +1266,36 @@ public class StatusBarController {
         }
     }
 
+    private boolean detectLandscape() {
+        android.util.DisplayMetrics dm = app.getResources().getDisplayMetrics();
+        if (statusBarRoot != null && statusBarRoot.getWidth() > 0) {
+            return statusBarRoot.getWidth() > Math.min(dm.widthPixels, dm.heightPixels) + 120;
+        }
+        return dm.widthPixels > dm.heightPixels;
+    }
+
+    private void installLandscapeOrientationGuard(final ViewGroup root) {
+        if (root == null || statusBarOrientHooked) return;
+        statusBarOrientHooked = true;
+        isLandscape = detectLandscape();
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if ((r - l) != (or - ol) && cfg.enabled) {
+                boolean nowLand = detectLandscape();
+                if (nowLand != isLandscape) {
+                    isLandscape = nowLand;
+                    mainHandler.post(() -> {
+                        if (screenOn && cfg.enabled && statusBarRoot != null) {
+                            applyAll();
+                        }
+                    });
+                }
+            }
+        });
+    }
+
     private boolean shouldUseThreeRowLayout() {
         if (!cfg.enabled) return false;
+        if (isLandscape && "auto_single".equals(cfg.landscapeMode)) return false;
         if (previewIslandForced) return true;
         String mode = cfg.islandMode != null ? cfg.islandMode : "auto_3row";
         if ("always_3row".equals(mode)) return true;
@@ -1801,7 +1836,12 @@ public class StatusBarController {
         enforceStockContentsHidden();
 
         // Apply active profile (2-row or completely independent 3-row) to all widgets
+        isLandscape = detectLandscape();
         applyActiveProfileToWidgets(ac);
+        if (gestureHandler != null) {
+            gestureHandler.applyConfig(cfg);
+            statusBarRoot.setOnTouchListener(gestureHandler.isAnyGestureEnabled() ? gestureHandler : null);
+        }
         if (weatherSyncManager != null) weatherSyncManager.applyConfig(cfg);
         customWifiView.pollWifiAsync();
 
@@ -1937,9 +1977,10 @@ public class StatusBarController {
         int r2R = dpInt(cfg.row2MarginRight * 0.5f);
         int rGap = dpInt(cfg.rowGap * 0.5f);
 
+        boolean effectiveDual = cfg.dualRowEnabled && !(isLandscape && "auto_single".equals(cfg.landscapeMode));
         boolean legacyAsymCam = !cfg.autoCollapseLeft && !cfg.autoCollapseRight
             && ("top".equals(cfg.cameraPosition) || "bottom".equals(cfg.cameraPosition));
-        useColumnDualRow = cfg.dualRowEnabled && !cfg.clockSpan2Rows && !legacyAsymCam;
+        useColumnDualRow = effectiveDual && !cfg.clockSpan2Rows && !legacyAsymCam;
 
         if (useColumnDualRow) {
             // Independent Left & Right 2-row columns so either side can seamlessly auto-collapse to 1 centered row!
@@ -1975,7 +2016,7 @@ public class StatusBarController {
             rightCol.addView(bottomRightBox, brLp);
 
             assembleRowWithCamera(hyperRoot, leftCol, rightCol, camW, leftW, rightW, true);
-        } else if (cfg.dualRowEnabled && !cfg.clockSpan2Rows) {
+        } else if (effectiveDual && !cfg.clockSpan2Rows) {
             // Legacy asymmetric cameraPosition (top/bottom only) when auto-collapse is disabled
             hyperRoot.setOrientation(LinearLayout.VERTICAL);
 
@@ -1994,7 +2035,7 @@ public class StatusBarController {
             r2Lp.topMargin = rGap;
             hyperRoot.addView(row1, r1Lp);
             hyperRoot.addView(row2, r2Lp);
-        } else if (cfg.dualRowEnabled) {
+        } else if (effectiveDual) {
             // clockSpan2Rows == true
             hyperRoot.setOrientation(LinearLayout.HORIZONTAL);
             hyperRoot.setGravity(Gravity.CENTER_VERTICAL);
@@ -2034,9 +2075,9 @@ public class StatusBarController {
 
         // Populate all slots into their configured quadrants
         populateBox(topLeftBox, cfg.topLeft);
-        if (cfg.dualRowEnabled) populateBox(bottomLeftBox, cfg.bottomLeft);
+        if (effectiveDual) populateBox(bottomLeftBox, cfg.bottomLeft);
         populateBox(topRightBox, cfg.topRight);
-        if (cfg.dualRowEnabled) populateBox(bottomRightBox, cfg.bottomRight);
+        if (effectiveDual) populateBox(bottomRightBox, cfg.bottomRight);
         populateBox(centerBox, cfg.center);
 
         applyIconBackground(topLeftBox);
@@ -2389,6 +2430,14 @@ public class StatusBarController {
                 return ac.powerInfoShow && widgets != null
                     && widgets.powerInfoView.getVisibility() == View.VISIBLE
                     && !isBlankText(widgets.powerInfoView);
+            case "sys_info":
+                return ac.sysInfoShow && widgets != null
+                    && widgets.sysInfoView.getVisibility() == View.VISIBLE
+                    && !isBlankText(widgets.sysInfoView);
+            case "custom_text":
+                return ac.customTextShow && widgets != null
+                    && widgets.customTextView.getVisibility() == View.VISIBLE
+                    && !isBlankText(widgets.customTextView);
             case "weather":
                 return ac.weatherShow && widgets != null
                     && widgets.weatherView.getVisibility() == View.VISIBLE
@@ -2692,6 +2741,9 @@ public class StatusBarController {
 
     private int computeCameraWidthPx() {
         if ("none".equals(cfg.cameraLocation) || cfg.cameraWidth <= 0) return 0;
+        if (isLandscape && ("auto_single".equals(cfg.landscapeMode) || "no_cam_gap".equals(cfg.landscapeMode))) {
+            return 0;
+        }
         // cameraWidth=80 -> ~34dp (~102px on 480dpi, comfortably framing the 66px physical hole!)
         return dpInt(cfg.cameraWidth * 0.42f);
     }
@@ -2736,6 +2788,8 @@ public class StatusBarController {
             case "temp_info":
             case "device_info": return ac.tempInfoSpacing;
             case "power_info": return ac.powerInfoSpacing;
+            case "sys_info": return ac.sysInfoSpacing;
+            case "custom_text": return ac.customTextSpacing;
             case "netspeed": return ac.netspeedSpacing;
             case "clock": return ac.clockSpacing;
             case "date": return ac.dateSpacing;
@@ -2761,6 +2815,11 @@ public class StatusBarController {
                 return ac.tempInfoShow ? widgets.tempInfoView : null;
             case "power_info":
                 return ac.powerInfoShow ? widgets.powerInfoView : null;
+            case "sys_info":
+                return ac.sysInfoShow ? widgets.sysInfoView : null;
+            case "custom_text":
+                return (ac.customTextShow && ac.customTextValue != null && !ac.customTextValue.trim().isEmpty())
+                    ? widgets.customTextView : null;
             case "mobile":
                 return dualSignalView;
             case "wifi":
@@ -3266,6 +3325,9 @@ public class StatusBarController {
     }
 
     private void restoreStockLayout() {
+        if (statusBarRoot != null) {
+            statusBarRoot.setOnTouchListener(null);
+        }
         if (statusBarRoot != null && origRootPad != null) {
             statusBarRoot.setPadding(origRootPad[0], origRootPad[1], origRootPad[2], origRootPad[3]);
         }

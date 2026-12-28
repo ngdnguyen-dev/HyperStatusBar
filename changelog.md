@@ -1,5 +1,27 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v3.1.0 (2026-12-28)
+### Nâng cấp lớn: Cử chỉ thanh trạng thái, Chữ ký Gradient, RAM/Hz, Âm lịch VN, Màu động, Preset & Tối ưu toàn diện
+- **2 widget mới kéo thả tự do (độc lập cả 2 dòng & 3 dòng)**:
+  - **🧠 RAM & Tần số quét (`sys_info`)**: hiện % RAM đã dùng / GB trống / GB đã dùng (đọc `/proc/meminfo` trên luồng nền) & tần số quét thực tế (`60Hz / 90Hz / 120Hz`), hỗ trợ 1/2 dòng và màu riêng từng mục.
+  - **✨ Chữ ký cá nhân & Chữ Gradient (`custom_text`)**: hiển thị chữ / nhãn emoji tuỳ chọn kèm hiệu ứng **chuyển sắc Gradient 2 màu** sắc nét.
+- **Đổi màu động theo ngưỡng thực tế**:
+  - **Nhiệt độ động (`tempInfo.dynamicColor`)**: tự chuyển Xanh (mát) → Vàng (ấm) → Đỏ (nóng `>40°C` Pin / `>65°C` CPU).
+  - **Công suất động (`powerInfo.dynamicColor`)**: tự đổi màu theo công suất sạc nhanh (`>35W` vàng rực, `15–35W` xanh ngọc) hoặc mức xả.
+- **Âm lịch Việt Nam (`date.showLunar`)**: tính ngoại tuyến chuẩn lịch Âm Việt Nam (UTC+7), ghép gọn cạnh ngày dương với 3 kiểu hiển thị (`• 10/11`, `(10/11 ÂL)`, `10/11 ÂL`).
+- **Bóng chữ nổi bật & Cân bằng tương phản nền sáng (`style`)**: đổ bóng mềm cho toàn bộ chữ (kể cả đồng hồ lật số) và tuỳ chọn tự kéo đậm màu chữ sáng khi mở ứng dụng nền trắng.
+- **Cử chỉ trực tiếp trên thanh trạng thái (`gestures`)**: trượt ngang chỉnh độ sáng (đường cong mượt theo mắt) / âm lượng Media; chạm đúp hoặc nhấn giữ để khoá máy tức thì, bật/tắt đèn pin hoặc mở Trung tâm điều khiển (không ảnh hưởng vuốt xuống).
+- **Nâng cấp Tốc độ mạng & Tối ưu hiệu năng**:
+  - Chọn đơn vị tốc độ (`K / M`, `K/s / M/s`, `KB/s / MB/s`) & ngưỡng tự ẩn tốc độ thấp (`0–50 KB/s`).
+  - Đưa toàn bộ đọc `TrafficStats` ra luồng nền `HyperSB-IO` (**0ms I/O trên luồng chính**).
+  - Tự động tối ưu khi **xoay ngang màn hình** (`landscapeMode`: tự gộp 1 hàng & bỏ khoảng trống camera giữa màn hình).
+  - Sửa đồng bộ `WeatherSyncManager` khi chỉ bật thời tiết ở hồ sơ 3 dòng.
+- **Kho Preset & Sao lưu trong WebUI**:
+  - **5 bộ giao diện dựng sẵn áp dụng 1 chạm** (*HyperOS Pro*, *iOS Tối giản*, *Gaming Telemetry*, *Neon Cyber Gradient*, *Siêu gọn 1 hàng*).
+  - **3 ô lưu Preset cá nhân** + **Xuất / Nhập file sao lưu JSON** vào `/sdcard/Download/HyperStatusBar_backup.json` bảo toàn trọn bộ hồ sơ 2 dòng & 3 dòng.
+
+---
+
 ## v3.0.1 (2026-12-28)
 ### Nâng cấp Tốc độ mạng: 1 dòng hiện cả Lên & Xuống, gộp tổng & ẩn/hiện mũi tên
 - **Thêm kiểu hiển thị `1 dòng hiện cả Lên & Xuống (▲ ▼)` (`one_line_updown`)**: hiển thị song song tốc độ tải lên & tải xuống trên cùng 1 dòng (giữ nguyên tuỳ chọn màu riêng cho Tải lên / Tải xuống).
