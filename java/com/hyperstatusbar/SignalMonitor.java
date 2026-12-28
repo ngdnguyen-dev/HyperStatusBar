@@ -27,7 +27,7 @@ public class SignalMonitor {
     private static final long FALLBACK_POLL_MS = 4000L;
 
     public interface Listener {
-        void onSignalChanged(int sim1Level, int sim2Level, boolean hasSim2, int sim1Dbm, int sim2Dbm, String netType);
+        void onSignalChanged(int sim1Level, int sim2Level, boolean hasSim2, int sim1Dbm, int sim2Dbm, String netType, int dataSimIndex);
     }
 
     private final Context context;
@@ -44,6 +44,7 @@ public class SignalMonitor {
     private int lastSim1Level = -1, lastSim2Level = -1;
     private boolean lastHasSim2 = false;
     private int lastSim1Dbm = 1, lastSim2Dbm = 1;
+    private int lastDataSimIndex = -1;
     private String lastNetType = null;
 
     private final Runnable pollTask = new Runnable() {
@@ -168,34 +169,45 @@ public class SignalMonitor {
         int sim1Level = 0, sim2Level = 0;
         int sim1Dbm = 0, sim2Dbm = 0;
         boolean hasSim2 = false;
+        int dataSimIndex = 0;
         String netType = "";
 
         try {
             List<SubscriptionInfo> subs = sm != null ? sm.getActiveSubscriptionInfoList() : null;
             if (subs != null && !subs.isEmpty()) {
                 int dataSubId = SubscriptionManager.getDefaultDataSubscriptionId();
-                SubscriptionInfo primary = subs.get(0);
-                SubscriptionInfo secondary = subs.size() > 1 ? subs.get(1) : null;
-
-                if (secondary != null && secondary.getSubscriptionId() == dataSubId) {
-                    SubscriptionInfo tmp = primary;
-                    primary = secondary;
-                    secondary = tmp;
+                // Always map physical SIM slot 0 -> SIM 1, slot 1 -> SIM 2 so user order is 100% deterministic!
+                SubscriptionInfo slot0 = null;
+                SubscriptionInfo slot1 = null;
+                for (SubscriptionInfo si : subs) {
+                    if (si == null) continue;
+                    int idx = si.getSimSlotIndex();
+                    if (idx == 0 && slot0 == null) slot0 = si;
+                    else if (idx == 1 && slot1 == null) slot1 = si;
+                    else if (slot0 == null) slot0 = si;
+                    else if (slot1 == null) slot1 = si;
                 }
+                SubscriptionInfo s1Info = slot0 != null ? slot0 : subs.get(0);
+                SubscriptionInfo s2Info = slot1;
 
-                TelephonyManager tm1 = tm.createForSubscriptionId(primary.getSubscriptionId());
+                TelephonyManager tm1 = tm.createForSubscriptionId(s1Info.getSubscriptionId());
                 int[] r1 = readSignal(tm1);
                 sim1Level = r1[0];
                 sim1Dbm = r1[1];
-                netType = readNetType(tm1);
 
-                if (secondary != null) {
+                TelephonyManager tmData = tm1;
+                if (s2Info != null) {
                     hasSim2 = true;
-                    TelephonyManager tm2 = tm.createForSubscriptionId(secondary.getSubscriptionId());
+                    TelephonyManager tm2 = tm.createForSubscriptionId(s2Info.getSubscriptionId());
                     int[] r2 = readSignal(tm2);
                     sim2Level = r2[0];
                     sim2Dbm = r2[1];
+                    if (s2Info.getSubscriptionId() == dataSubId) {
+                        dataSimIndex = 1;
+                        tmData = tm2;
+                    }
                 }
+                netType = readNetType(tmData);
             } else {
                 int[] r1 = readSignal(tm);
                 sim1Level = r1[0];
@@ -209,7 +221,8 @@ public class SignalMonitor {
         }
 
         if (sim1Level == lastSim1Level && sim2Level == lastSim2Level && hasSim2 == lastHasSim2
-                && sim1Dbm == lastSim1Dbm && sim2Dbm == lastSim2Dbm && netType.equals(lastNetType)) {
+                && sim1Dbm == lastSim1Dbm && sim2Dbm == lastSim2Dbm
+                && dataSimIndex == lastDataSimIndex && netType.equals(lastNetType)) {
             return; // Unchanged -> zero main-thread wakeup!
         }
         lastSim1Level = sim1Level;
@@ -217,14 +230,15 @@ public class SignalMonitor {
         lastHasSim2 = hasSim2;
         lastSim1Dbm = sim1Dbm;
         lastSim2Dbm = sim2Dbm;
+        lastDataSimIndex = dataSimIndex;
         lastNetType = netType;
 
-        final int f1 = sim1Level, f2 = sim2Level, fd1 = sim1Dbm, fd2 = sim2Dbm;
+        final int f1 = sim1Level, f2 = sim2Level, fd1 = sim1Dbm, fd2 = sim2Dbm, fDataIdx = dataSimIndex;
         final boolean fHas2 = hasSim2;
         final String fNet = netType;
         mainHandler.post(() -> {
             if (!running) return;
-            listener.onSignalChanged(f1, f2, fHas2, fd1, fd2, fNet);
+            listener.onSignalChanged(f1, f2, fHas2, fd1, fd2, fNet, fDataIdx);
         });
     }
 

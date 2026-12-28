@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
-  <link rel="stylesheet" href="style.css?v=310" />
+  <link rel="stylesheet" href="style.css?v=311" />
 </head>
 <body>
   <!-- Thanh tiêu đề cố định -->
@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">3.1.0</span>
+        <span class="ver-pill">3.1.1</span>
       </div>
     </div>
     <div class="top-actions">
@@ -786,7 +786,19 @@
 
       <div class="group-title">Cột sóng kép (SIM 1 &amp; SIM 2)</div>
       <div class="group-card">
-        <div class="row-item"><div class="item-icon sm">📶</div><div class="item-text"><b>Sóng kép 2 hàng (SIM 1 trên, SIM 2 dưới)</b><small>Tắt để hiển thị 2 cột sóng nằm cạnh nhau</small></div><label class="switch"><input type="checkbox" data-path="signal.dualRowSignal" /><span class="slider"></span></label></div>
+        <div class="row-item"><div class="item-icon sm">📶</div><div class="item-text"><b>Sóng kép 2 hàng (SIM 1 &amp; SIM 2)</b><small>Tắt để hiển thị 2 cột sóng nằm cạnh nhau</small></div><label class="switch"><input type="checkbox" data-path="signal.dualRowSignal" /><span class="slider"></span></label></div>
+        <div class="row-item">
+          <div class="item-icon sm">⇅</div>
+          <div class="item-text">
+            <b>Thứ tự SIM 1 / SIM 2 (Hàng trên / Hàng dưới)</b>
+            <small>Chọn SIM nào nằm hàng trên, SIM nào nằm hàng dưới (cả màu sắc cũng đi theo từng SIM)</small>
+          </div>
+          <select data-path="signal.dualOrder">
+            <option value="sim1_top">Trên: SIM 1 • Dưới: SIM 2</option>
+            <option value="sim2_top">Trên: SIM 2 • Dưới: SIM 1</option>
+            <option value="data_top">Tự đưa SIM dùng Data (5G/4G) lên trên</option>
+          </select>
+        </div>
         <div class="row-item">
           <div class="item-icon sm">▂▆</div><div class="item-text"><b>Kiểu dáng cột sóng kép</b></div>
           <select data-path="signal.style">
@@ -800,16 +812,23 @@
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">⤢</div><span>Kích thước cụm sóng (%)</span><b class="val" data-val="signal.scale">100</b></div><input type="range" min="50" max="160" step="5" data-path="signal.scale" /></div>
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách cụm sóng với icon cạnh (dp)</span><b class="val" data-val="signal.spacing">0</b></div><input type="range" min="-4" max="16" step="1" data-path="signal.spacing" /></div>
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển lên / xuống cụm sóng</span><b class="val" data-val="signal.offsetY">0</b></div><input type="range" min="-14" max="14" step="1" data-path="signal.offsetY" /></div>
-        <div class="row-item color-row" data-pick="signal.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu cột sóng SIM 1</b><small data-hex="signal.color"></small></div><div class="swatch" data-swatch="signal.color"></div></div>
-        <div class="row-item color-row" data-pick="signal.sim2Color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu cột sóng SIM 2 (riêng biệt)</b><small data-hex="signal.sim2Color"></small></div><div class="swatch" data-swatch="signal.sim2Color"></div></div>
+        <div class="row-item color-row" data-pick="signal.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu cột sóng SIM 1 (Tách riêng)</b><small data-hex="signal.color"></small></div><div class="swatch" data-swatch="signal.color"></div></div>
+        <div class="row-item color-row" data-pick="signal.sim2Color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu cột sóng SIM 2 (Tách riêng)</b><small data-hex="signal.sim2Color"></small></div><div class="swatch" data-swatch="signal.sim2Color"></div></div>
       </div>
 
       <div class="group-title">Tuỳ chỉnh riêng chữ loại mạng (5G / 4G+ / 4G)</div>
       <div class="group-card">
         <div class="row-item"><div class="item-icon sm">5G</div><div class="item-text"><b>Ẩn chữ 5G / 4G</b></div><label class="switch"><input type="checkbox" data-path="signal.hideMobileType" /><span class="slider"></span></label></div>
+        <div class="row-item">
+          <div class="item-icon sm">⇄</div><div class="item-text"><b>Vị trí chữ 5G / 4G</b></div>
+          <select data-path="signal.typePosition">
+            <option value="left">Bên trái cột sóng (5G ▂▄▆█)</option>
+            <option value="right">Bên phải cột sóng (▂▄▆█ 5G)</option>
+          </select>
+        </div>
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">Aa</div><span>Cỡ chữ 5G / 4G</span><b class="val" data-val="signal.typeSize">11</b></div><input type="range" min="7" max="18" step="1" data-path="signal.typeSize" /></div>
         <div class="row-item"><div class="item-icon sm">B</div><div class="item-text"><b>Chữ 5G / 4G in đậm</b></div><label class="switch"><input type="checkbox" data-path="signal.typeBold" /><span class="slider"></span></label></div>
-        <div class="row-item color-row" data-pick="signal.typeColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chữ 5G / 4G riêng</b><small data-hex="signal.typeColor"></small></div><div class="swatch" data-swatch="signal.typeColor"></div></div>
+        <div class="row-item color-row" data-pick="signal.typeColor"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chữ 5G / 4G (Tách riêng)</b><small data-hex="signal.typeColor"></small></div><div class="swatch" data-swatch="signal.typeColor"></div></div>
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách giữa chữ 5G và cột sóng</span><b class="val" data-val="signal.typeGap">2</b></div><input type="range" min="0" max="12" step="1" data-path="signal.typeGap" /></div>
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Tinh chỉnh độ cao dọc chữ 5G / 4G</span><b class="val" data-val="signal.typeOffsetY">0</b></div><input type="range" min="-10" max="10" step="1" data-path="signal.typeOffsetY" /></div>
       </div>
@@ -1395,6 +1414,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=310"></script>
+  <script src="app.js?v=311"></script>
 </body>
 </html>

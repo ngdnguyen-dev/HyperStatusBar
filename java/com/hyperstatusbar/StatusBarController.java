@@ -316,8 +316,8 @@ public class StatusBarController {
             filteredStatusIconsBox = makeRowBox(Gravity.CENTER_VERTICAL);
             filteredStatusIconsBox.setClipChildren(false);
             filteredStatusIconsBox.setClipToPadding(false);
-            signalMonitor = new SignalMonitor(app, mainHandler, bgHandler, (s1, s2, has2, d1, d2, net) -> {
-                dualSignalView.updateSignal(s1, s2, has2, d1, d2, net);
+            signalMonitor = new SignalMonitor(app, mainHandler, bgHandler, (s1, s2, has2, d1, d2, net, dataIdx) -> {
+                dualSignalView.updateSignal(s1, s2, has2, d1, d2, net, dataIdx);
                 invalidateKeyguardMirror();
             });
             gestureHandler = new StatusBarGestureHandler(app, mainHandler);

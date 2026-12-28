@@ -171,7 +171,7 @@ public class CustomWifiView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (!connected) return;
-        int col = cfg.wifiColor != 0 ? cfg.wifiColor : (cfg.networkColor != 0 ? cfg.networkColor : tintColor);
+        int col = cfg.wifiColor != 0 ? cfg.wifiColor : tintColor;
         int dimCol = (col & 0x00FFFFFF) | 0x45000000;
         float sc = cfg.wifiScale / 100f;
         float sw = dp(1.80f * sc);

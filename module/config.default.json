@@ -41,11 +41,13 @@
   },
   "signal": {
     "dualRowSignal": true,
+    "dualOrder": "sim1_top",
     "style": "ios",
     "scale": 100,
     "offsetY": 0,
     "spacing": 0,
     "hideMobileType": false,
+    "typePosition": "left",
     "typeSize": 11,
     "typeBold": true,
     "typeColor": "#00000000",

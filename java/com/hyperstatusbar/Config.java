@@ -52,11 +52,13 @@ public class Config {
 
     // Signal / Network / 5G / Wi-Fi
     public boolean dualRowSignal = true;
+    public String signalDualOrder = "sim1_top"; // sim1_top, sim2_top, data_top
     public String signalStyle = "ios"; // ios, standard, thick, bars2, dots
     public int signalScale = 100;
     public int signalOffsetY = 0;
     public int signalSpacing = 0; // -4..16
     public boolean hideMobileType = false;
+    public String mobileTypePosition = "left"; // left, right
     public int mobileTypeSize = 11; // 7..18
     public boolean mobileTypeBold = true;
     public int mobileTypeColor = 0; // 0 = follow signal color / auto
@@ -400,11 +402,13 @@ public class Config {
             JSONObject sig = root.optJSONObject("signal");
             if (sig != null) {
                 c.dualRowSignal = sig.optBoolean("dualRowSignal", c.dualRowSignal);
+                c.signalDualOrder = sig.optString("dualOrder", c.signalDualOrder);
                 c.signalStyle = sig.optString("style", c.signalStyle);
                 c.signalScale = clamp(sig.optInt("scale", c.signalScale), 50, 160);
                 c.signalOffsetY = clamp(sig.optInt("offsetY", c.signalOffsetY), -20, 20);
                 c.signalSpacing = clamp(sig.optInt("spacing", c.signalSpacing), -4, 16);
                 c.hideMobileType = sig.optBoolean("hideMobileType", c.hideMobileType);
+                c.mobileTypePosition = sig.optString("typePosition", c.mobileTypePosition);
                 c.mobileTypeSize = clamp(sig.optInt("typeSize", c.mobileTypeSize), 7, 18);
                 c.mobileTypeBold = sig.optBoolean("typeBold", c.mobileTypeBold);
                 c.mobileTypeColor = parseColor(sig.optString("typeColor", ""), c.mobileTypeColor);

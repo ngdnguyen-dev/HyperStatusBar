@@ -1,5 +1,17 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v3.1.1 (2026-12-28)
+### Sóng kép tách màu độc lập 100% (SIM 1 / SIM 2 / chữ 5G / Wi-Fi) & chọn SIM trên/dưới
+- **Tách riêng hoàn toàn 4 màu độc lập**: đổi màu **SIM 1**, **SIM 2**, **chữ 5G / 4G** và **Wi-Fi** không còn bị ăn theo hay đổi lây sang nhau (cả phần vạch mờ chưa phủ sóng cũng bám đúng màu của từng SIM!).
+- **Thêm tuỳ chọn `Thứ tự SIM 1 / SIM 2 (Hàng trên / Hàng dưới)` (`signal.dualOrder`)**:
+  - `Trên: SIM 1 • Dưới: SIM 2` (cố định chuẩn theo khe SIM vật lý `slot 0` / `slot 1`).
+  - `Trên: SIM 2 • Dưới: SIM 1` (đảo SIM 2 lên hàng trên, SIM 1 xuống hàng dưới — cả cột sóng, màu sắc & số dBm tự đảo theo).
+  - `Tự đưa SIM dùng Data (5G/4G) lên trên`.
+- **Thêm tuỳ chọn vị trí chữ `5G / 4G`** (`signal.typePosition`): đặt bên trái (`5G ▂▄▆█`) hoặc bên phải (`▂▄▆█ 5G`) cột sóng.
+- Độc lập 100% giữa hồ sơ 2 dòng & 3 dòng và cập nhật đồng bộ 1:1 lên khung xem trước WebUI.
+
+---
+
 ## v3.1.0 (2026-12-28)
 ### Nâng cấp lớn: Cử chỉ thanh trạng thái, Chữ ký Gradient, RAM/Hz, Âm lịch VN, Màu động, Preset & Tối ưu toàn diện
 - **2 widget mới kéo thả tự do (độc lập cả 2 dòng & 3 dòng)**:

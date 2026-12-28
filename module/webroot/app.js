@@ -53,8 +53,8 @@ const DEFAULT_CONFIG = {
     center: []
   },
   signal: {
-    dualRowSignal: true, style: "ios", scale: 100, offsetY: 0, spacing: 0,
-    hideMobileType: false, typeSize: 11, typeBold: true, typeColor: "#00000000", typeGap: 2, typeOffsetY: 0,
+    dualRowSignal: true, dualOrder: "sim1_top", style: "ios", scale: 100, offsetY: 0, spacing: 0,
+    hideMobileType: false, typePosition: "left", typeSize: 11, typeBold: true, typeColor: "#00000000", typeGap: 2, typeOffsetY: 0,
     showDbm: false, dbmTwoRows: true, dbmFontSize: 9, dbmColor: "#00000000",
     hideVolte: true, hideVowifi: true, hideWifiActivity: false,
     color: "#00000000", sim2Color: "#00000000", wifiColor: "#00000000", wifiScale: 100, wifiOffsetY: 0, wifiSpacing: 0
@@ -470,14 +470,20 @@ function formatPreviewDate(c = cfg) {
 
 function buildSignalSvg(baseTint, c = cfg) {
   const sc = (c.signal.scale || 100) / 100;
+  // Tách biệt hoàn toàn màu SIM 1, SIM 2 & chữ 5G (không bị dính nhau!)
   const s1Col = argbToCss(c.signal.color, baseTint);
-  const s2Col = argbToCss(c.signal.sim2Color, s1Col);
-  const typeCol = argbToCss(c.signal.typeColor, s1Col);
+  const s2Col = argbToCss(c.signal.sim2Color, baseTint);
+  const typeCol = argbToCss(c.signal.typeColor, baseTint);
+  const sim2Top = c.signal.dualOrder === "sim2_top";
+  const topCol = sim2Top ? s2Col : s1Col;
+  const botCol = sim2Top ? s1Col : s2Col;
   const dimCol = pvLightMode ? "rgba(0,0,0,0.22)" : "rgba(255,255,255,0.28)";
   const st = c.signal.style || "ios";
   const dual = !!c.signal.dualRowSignal;
   const w = (st === "ios" ? 18.0 : 19.5) * sc;
   const h = 13.0 * sc;
+  const topLv4 = sim2Top ? 3 : 4, botLv4 = sim2Top ? 4 : 3;
+  const topLv5 = sim2Top ? 4 : 5, botLv5 = sim2Top ? 5 : 4;
 
   let shapes = "";
   if (dual) {
@@ -488,22 +494,22 @@ function buildSignalSvg(baseTint, c = cfg) {
       for (let i = 0; i < 4; i++) {
         const x = i * (bw + gap);
         const bh = Math.max(bw, topH * fracs[i]);
-        shapes += `<rect x="${x.toFixed(1)}" y="${(topH - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="${r.toFixed(1)}" fill="${i < 4 ? s1Col : dimCol}"/>`;
-        shapes += `<rect x="${x.toFixed(1)}" y="${(topH + gapY).toFixed(1)}" width="${bw.toFixed(1)}" height="${dotH.toFixed(1)}" rx="${(dotH/2).toFixed(1)}" fill="${i < 3 ? s2Col : dimCol}"/>`;
+        shapes += `<rect x="${x.toFixed(1)}" y="${(topH - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="${r.toFixed(1)}" fill="${i < topLv4 ? topCol : dimCol}"/>`;
+        shapes += `<rect x="${x.toFixed(1)}" y="${(topH + gapY).toFixed(1)}" width="${bw.toFixed(1)}" height="${dotH.toFixed(1)}" rx="${(dotH/2).toFixed(1)}" fill="${i < botLv4 ? botCol : dimCol}"/>`;
       }
     } else if (st === "dots") {
       const gap = 1.3 * sc, d = Math.min((w - gap * 4) / 5, (h - 2.0 * sc) / 2), r = d / 2;
       for (let i = 0; i < 5; i++) {
         const cx = i * (d + gap) + r;
-        shapes += `<circle cx="${cx.toFixed(1)}" cy="${(h*0.26).toFixed(1)}" r="${r.toFixed(1)}" fill="${i < 5 ? s1Col : dimCol}"/>`;
-        shapes += `<circle cx="${cx.toFixed(1)}" cy="${(h*0.74).toFixed(1)}" r="${r.toFixed(1)}" fill="${i < 4 ? s2Col : dimCol}"/>`;
+        shapes += `<circle cx="${cx.toFixed(1)}" cy="${(h*0.26).toFixed(1)}" r="${r.toFixed(1)}" fill="${i < topLv5 ? topCol : dimCol}"/>`;
+        shapes += `<circle cx="${cx.toFixed(1)}" cy="${(h*0.74).toFixed(1)}" r="${r.toFixed(1)}" fill="${i < botLv5 ? botCol : dimCol}"/>`;
       }
     } else if (st === "bars2") {
       const gap = 1.2 * sc, bw = (w - gap * 4) / 5, gapY = 1.5 * sc, rowH = (h - gapY) / 2;
       for (let i = 0; i < 5; i++) {
         const x = i * (bw + gap), bh = Math.max(1.6 * sc, rowH * (0.40 + 0.60 * ((i + 1) / 5)));
-        shapes += `<rect x="${x.toFixed(1)}" y="${(rowH - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="0.8" fill="${i < 5 ? s1Col : dimCol}"/>`;
-        shapes += `<rect x="${x.toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="0.8" fill="${i < 4 ? s2Col : dimCol}"/>`;
+        shapes += `<rect x="${x.toFixed(1)}" y="${(rowH - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="0.8" fill="${i < topLv5 ? topCol : dimCol}"/>`;
+        shapes += `<rect x="${x.toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="0.8" fill="${i < botLv5 ? botCol : dimCol}"/>`;
       }
     } else {
       const thick = st === "thick";
@@ -512,8 +518,8 @@ function buildSignalSvg(baseTint, c = cfg) {
       const gapY = 1.5 * sc, topH = h - dashH - gapY;
       for (let i = 0; i < 5; i++) {
         const x = i * (bw + gap), bh = Math.max(2.0 * sc, topH * (0.36 + 0.64 * ((i + 1) / 5)));
-        shapes += `<rect x="${x.toFixed(1)}" y="${(topH - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="0.9" fill="${i < 5 ? s1Col : dimCol}"/>`;
-        shapes += `<rect x="${x.toFixed(1)}" y="${(topH + gapY).toFixed(1)}" width="${bw.toFixed(1)}" height="${dashH.toFixed(1)}" rx="${(dashH/2).toFixed(1)}" fill="${i < 4 ? s2Col : dimCol}"/>`;
+        shapes += `<rect x="${x.toFixed(1)}" y="${(topH - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="0.9" fill="${i < topLv5 ? topCol : dimCol}"/>`;
+        shapes += `<rect x="${x.toFixed(1)}" y="${(topH + gapY).toFixed(1)}" width="${bw.toFixed(1)}" height="${dashH.toFixed(1)}" rx="${(dashH/2).toFixed(1)}" fill="${i < botLv5 ? botCol : dimCol}"/>`;
       }
     }
   } else {
@@ -521,7 +527,7 @@ function buildSignalSvg(baseTint, c = cfg) {
     const gap = 1.5 * sc, bw = (w - gap * (cnt - 1)) / cnt;
     for (let i = 0; i < cnt; i++) {
       const x = i * (bw + gap), bh = h * (0.34 + 0.66 * ((i + 1) / cnt));
-      shapes += `<rect x="${x.toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="${st==='ios'?bw/2:0.9}" fill="${i < cnt-1 ? s1Col : dimCol}"/>`;
+      shapes += `<rect x="${x.toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="${st==='ios'?bw/2:0.9}" fill="${i < cnt-1 ? topCol : dimCol}"/>`;
     }
   }
 
@@ -529,24 +535,26 @@ function buildSignalSvg(baseTint, c = cfg) {
   const tGap = (c.signal.typeGap ?? 2) * sc;
   const tDy = (c.signal.typeOffsetY || 0) * 0.5;
   const tWeight = c.signal.typeBold === false ? 500 : 800;
+  const typeRight = c.signal.typePosition === "right";
   const netHtml = !c.signal.hideMobileType
-    ? `<span style="font-size:${tSz.toFixed(1)}px;font-weight:${tWeight};color:${typeCol};margin-right:${tGap.toFixed(1)}px;line-height:1;letter-spacing:-0.4px;transform:translateY(${tDy}px);">5G</span>`
+    ? `<span style="font-size:${tSz.toFixed(1)}px;font-weight:${tWeight};color:${typeCol};${typeRight ? `margin-left:${tGap.toFixed(1)}px` : `margin-right:${tGap.toFixed(1)}px`};line-height:1;letter-spacing:-0.4px;transform:translateY(${tDy}px);">5G</span>`
     : "";
   let dbmHtml = "";
   if (c.signal.showDbm) {
-    const dc = argbToCss(c.signal.dbmColor, s1Col);
+    const dc = argbToCss(c.signal.dbmColor, baseTint);
     const fs = c.signal.dbmFontSize || 9;
     dbmHtml = c.signal.dbmTwoRows
-      ? `<span class="pv-two-line" style="font-size:${fs}px;color:${dc};margin-left:2px;"><span>-85</span><span>-91</span></span>`
+      ? `<span class="pv-two-line" style="font-size:${fs}px;color:${dc};margin-left:2px;"><span>${sim2Top ? "-91" : "-85"}</span><span>${sim2Top ? "-85" : "-91"}</span></span>`
       : `<span style="font-size:${fs}px;color:${dc};margin-left:2px;">-85dBm</span>`;
   }
   const dy = (c.signal.offsetY || 0) * 0.5;
-  return `<span class="pv-item" style="transform:translateY(${dy}px)">${netHtml}<svg width="${w.toFixed(1)}" height="${h.toFixed(1)}" viewBox="0 0 ${w.toFixed(1)} ${h.toFixed(1)}">${shapes}</svg>${dbmHtml}</span>`;
+  const svgHtml = `<svg width="${w.toFixed(1)}" height="${h.toFixed(1)}" viewBox="0 0 ${w.toFixed(1)} ${h.toFixed(1)}">${shapes}</svg>`;
+  return `<span class="pv-item" style="transform:translateY(${dy}px)">${typeRight ? (svgHtml + netHtml) : (netHtml + svgHtml)}${dbmHtml}</span>`;
 }
 
 function buildWifiSvg(baseTint, c = cfg) {
   const sc = (c.signal.wifiScale || 100) / 100;
-  const col = argbToCss(c.signal.wifiColor, argbToCss(c.signal.color, baseTint));
+  const col = argbToCss(c.signal.wifiColor, baseTint);
   const w = 17.0 * sc, h = 13.5 * sc;
   const dy = (c.signal.wifiOffsetY || 0) * 0.5;
   return `<span class="pv-item" style="transform:translateY(${dy}px)"><svg width="${w.toFixed(1)}" height="${h.toFixed(1)}" viewBox="0 0 24 20" fill="none">
