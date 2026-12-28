@@ -1,5 +1,19 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v3.2.0 (2026-12-28)
+### Ẩn thanh cử chỉ đáy màn hình + Gỡ khoảng trống tràn viền 0px nhưng vẫn giữ 100% tính năng ấn giữ!
+- **Thêm tính năng hệ thống `Ẩn thanh cử chỉ (Vẫn dùng được ấn giữ)` (`system.hideGesturePill`)** trong mục *Tuỳ chọn hệ thống khác*:
+  - Gắn thẳng vào cửa sổ `NavigationBar0` của `com.android.systemui`, làm trong suốt toàn bộ `NavigationHandle` (`id/home_handle`, cả màn hình dọc lẫn ngang) về `alpha = 0` trong khi giữ nguyên trạng thái `View.VISIBLE` & `NavigationBar0` sống 100%.
+  - Khắc phục triệt để nhược điểm của cài đặt *Ẩn chỉ báo toàn màn hình* mặc định trên HyperOS (vốn phá hủy cửa sổ `NavigationBar0` làm mất hoàn toàn tính năng **ấn giữ thanh cử chỉ để Khoanh tròn tìm kiếm / Dịch màn hình**).
+- **Thêm tuỳ chọn `Gỡ khoảng trống đáy màn hình (Tràn viền thực thụ)` (`system.reclaimGestureSpace`, bật sẵn mặc định)**:
+  - Đưa vùng đệm `InsetsFrameProvider(type=navigationBars)` từ `60px` về **`0px` (`Insets.NONE`)** trên cả 4 chiều xoay màn hình & tắt lớp phủ scrim nền, giúp mọi ứng dụng (TikTok, trình duyệt, game, bàn phím...) hiển thị sát mép dưới không còn khoảng đen thừa.
+  - Vẫn bảo toàn nguyên vẹn `mandatorySystemGestures` (`96px`), `hide_gesture_line = 0` và `mLongPressHomeEnabled = true` để thao tác **ấn giữ đáy màn hình & vuốt chuyển ứng dụng** hoạt động 100% y như gốc.
+  - Bật/tắt hoàn tác ngay lập tức (`0ms`) không cần khởi động lại SystemUI.
+- **Thanh trượt `Độ hiển thị thanh cử chỉ khi bật (0%–100%)`** (`system.gesturePillAlpha`, mặc định `0%` = tàng hình hoàn toàn, hoặc chỉnh `10–35%` để mờ nhẹ chống lưu ảnh OLED).
+- Tự động đảm bảo `hide_gesture_line = 0` khi bật trong WebUI, hoạt động độc lập kể cả khi bạn tạm tắt tuỳ biến thanh trạng thái phía trên.
+
+---
+
 ## v3.1.1 (2026-12-28)
 ### Sóng kép tách màu độc lập 100% (SIM 1 / SIM 2 / chữ 5G / Wi-Fi) & chọn SIM trên/dưới
 - **Tách riêng hoàn toàn 4 màu độc lập**: đổi màu **SIM 1**, **SIM 2**, **chữ 5G / 4G** và **Wi-Fi** không còn bị ăn theo hay đổi lây sang nhau (cả phần vạch mờ chưa phủ sóng cũng bám đúng màu của từng SIM!).

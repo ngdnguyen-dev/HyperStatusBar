@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -15,6 +16,8 @@ import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.Parcel;
+import android.os.Parcelable;
 import android.os.PowerManager;
 import android.util.Log;
 import android.util.TypedValue;
@@ -22,6 +25,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -73,6 +78,24 @@ public class StatusBarController {
     private KeyguardMirrorView keyguardMirrorView;
     private View controlCenterFakeBar;       // ControlCenterFakeStatusIcons (id/normal_fake_control_center_status_bar)
     private View controlCenterStockBar;      // ControlCenterStatusBarIcon (id/normal_control_center_status_bar)
+    private View navBarRoot;                 // NavigationBar0 root view (com.android.systemui)
+    private final List<View> navBarHandles = new ArrayList<>(); // All id/home_handle (NavigationHandle) views (portrait + landscape)
+    private boolean navBarPreDrawHooked = false;
+    private boolean navBarLayoutHooked = false;
+    private boolean navBarHandlesModified = false;
+    private boolean navBarInsetsModified = false;
+    private boolean navBarInsetSyncPosted = false;
+    private Insets savedNavBarInsetSize = null;
+    private boolean navBarReflectSearched = false;
+    private Field lpProvidedInsetsField = null;
+    private Field lpParamsForRotationField = null;
+    private Method ifpGetTypeMethod = null;
+    private Method ifpGetInsetsSizeMethod = null;
+    private Method ifpSetInsetsSizeMethod = null;
+    private Field ifpInsetsSizeField = null;
+    private Parcelable.Creator<?> ifpCreator = null;
+    private Method wmgUpdateViewLayoutMethod = null;
+    private Object wmgInstance = null;
     private View ccStockStatusIcons;         // id/statusIcons inside normal_control_center_status_bar
     private View ccIosRotIcon;               // com.kashi.ios.IosRotIcon sibling (same row as status icons)
     private View ccIosSimLine1;              // upper com.kashi.ios.IosSimLine sibling (fades smoothly on open/close)
@@ -221,6 +244,7 @@ public class StatusBarController {
             if (!screenOn) return;
             try {
                 ensureAttached();
+                syncGesturePillState();
                 if (cfg.enabled && statusBarRoot != null) {
                     if (isStatusBarHiddenForFullscreen()) {
                         hiddenTickCount++;
@@ -1057,6 +1081,21 @@ public class StatusBarController {
                 Log.i(TAG, "Attached DynamicIslandWindow: " + diRoot.getClass().getName());
             }
         }
+        if (navBarRoot == null || !navBarRoot.isAttachedToWindow()) {
+            View nb = findNavigationBarWindowView();
+            if (nb != null) {
+                navBarRoot = nb;
+                navBarPreDrawHooked = false;
+                navBarLayoutHooked = false;
+                refreshNavBarHandles(nb);
+                installNavBarPreDrawGuard(nb);
+                installNavBarLayoutGuard(nb);
+                syncGesturePillState();
+                Log.i(TAG, "Attached NavigationBar: " + nb.getClass().getName() + " handles=" + navBarHandles.size());
+            }
+        } else if (navBarHandles.isEmpty()) {
+            refreshNavBarHandles(navBarRoot);
+        }
         if (stockBattery != null && !stockBatteryIslandHooked) {
             stockBatteryIslandHooked = true;
             stockBattery.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -1067,6 +1106,324 @@ public class StatusBarController {
         }
         if (needApply && statusBarRoot != null) {
             applyAll();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private View findNavigationBarWindowView() {
+        try {
+            Class<?> wmgCls = Class.forName("android.view.WindowManagerGlobal");
+            Method getInst = wmgCls.getDeclaredMethod("getInstance");
+            Object wmg = getInst.invoke(null);
+            Field viewsField = wmgCls.getDeclaredField("mViews");
+            viewsField.setAccessible(true);
+            List<View> views = (List<View>) viewsField.get(wmg);
+            if (views == null) return null;
+
+            List<android.view.WindowManager.LayoutParams> params = null;
+            try {
+                Field paramsField = wmgCls.getDeclaredField("mParams");
+                paramsField.setAccessible(true);
+                params = (List<android.view.WindowManager.LayoutParams>) paramsField.get(wmg);
+            } catch (Throwable ignored) {
+            }
+
+            int n = views.size();
+            for (int i = 0; i < n; i++) {
+                View v = views.get(i);
+                if (v == null) continue;
+                String cls = v.getClass().getName();
+                if (cls.contains("NavigationBarFrame") || cls.contains("NavigationBarView")) {
+                    return v;
+                }
+                if (params != null && i < params.size()) {
+                    android.view.WindowManager.LayoutParams lp = params.get(i);
+                    if (lp != null && lp.getTitle() != null && lp.getTitle().toString().contains("NavigationBar")) {
+                        return v;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private void refreshNavBarHandles(View root) {
+        navBarHandles.clear();
+        if (root == null) return;
+        int handleId = app.getResources().getIdentifier("home_handle", "id", "com.android.systemui");
+        collectNavBarHandles(root, handleId);
+    }
+
+    private void collectNavBarHandles(View v, int handleId) {
+        if (v == null) return;
+        String cls = v.getClass().getName();
+        if ((handleId != 0 && v.getId() == handleId) || cls.contains("NavigationHandle")) {
+            navBarHandles.add(v);
+            return;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                collectNavBarHandles(vg.getChildAt(i), handleId);
+            }
+        }
+    }
+
+    private void installNavBarPreDrawGuard(final View nbRoot) {
+        if (nbRoot == null || navBarPreDrawHooked) return;
+        navBarPreDrawHooked = true;
+        nbRoot.getViewTreeObserver().addOnPreDrawListener(() -> {
+            if (cfg.systemHideGesturePill) {
+                applyGesturePillAlpha(Math.max(0f, Math.min(1f, cfg.systemGesturePillAlpha / 100f)));
+                if (cfg.systemReclaimGestureSpace) {
+                    suppressNavBarScrim(nbRoot, true);
+                }
+            }
+            return true;
+        });
+    }
+
+    private void installNavBarLayoutGuard(final View nbRoot) {
+        if (nbRoot == null || navBarLayoutHooked) return;
+        navBarLayoutHooked = true;
+        nbRoot.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (!cfg.systemHideGesturePill || !cfg.systemReclaimGestureSpace) return;
+            if (navBarInsetSyncPosted) return;
+            navBarInsetSyncPosted = true;
+            mainHandler.post(() -> {
+                navBarInsetSyncPosted = false;
+                syncNavBarInsets(cfg.systemHideGesturePill && cfg.systemReclaimGestureSpace);
+            });
+        });
+    }
+
+    /**
+     * Makes the bottom gesture pill (home_handle / NavigationHandle) visually invisible via alpha ONLY,
+     * AND optionally zeroes WindowManager's navigationBars inset (60px -> 0px) while keeping
+     * NavigationBar0 window frame + mandatorySystemGestures (96px) + View.VISIBLE + touch/long-press
+     * (Circle to Search / Mi AI) 100% intact!
+     */
+    private void syncGesturePillState() {
+        if (navBarRoot == null || !navBarRoot.isAttachedToWindow()) return;
+        boolean needRefresh = navBarHandles.isEmpty();
+        if (!needRefresh) {
+            for (int i = 0; i < navBarHandles.size(); i++) {
+                View h = navBarHandles.get(i);
+                if (h == null || !h.isAttachedToWindow()) {
+                    needRefresh = true;
+                    break;
+                }
+            }
+        }
+        if (needRefresh) refreshNavBarHandles(navBarRoot);
+        boolean wantZeroInset = cfg.systemHideGesturePill && cfg.systemReclaimGestureSpace;
+        if (cfg.systemHideGesturePill) {
+            float targetA = Math.max(0f, Math.min(1f, cfg.systemGesturePillAlpha / 100f));
+            applyGesturePillAlpha(targetA);
+            navBarHandlesModified = true;
+        } else if (navBarHandlesModified) {
+            navBarHandlesModified = false;
+            applyGesturePillAlpha(1f);
+        }
+        if (wantZeroInset) {
+            suppressNavBarScrim(navBarRoot, true);
+            syncNavBarInsets(true);
+            navBarInsetsModified = true;
+        } else if (navBarInsetsModified) {
+            navBarInsetsModified = false;
+            suppressNavBarScrim(navBarRoot, false);
+            syncNavBarInsets(false);
+        }
+    }
+
+    private void suppressNavBarScrim(View nbRoot, boolean mute) {
+        if (nbRoot == null) return;
+        int alpha = mute ? 0 : 255;
+        Drawable bg = nbRoot.getBackground();
+        if (bg != null && bg.getAlpha() != alpha) {
+            bg.setAlpha(alpha);
+        }
+        if (nbRoot instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) nbRoot;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View ch = vg.getChildAt(i);
+                if (ch == null) continue;
+                Drawable cbg = ch.getBackground();
+                if (cbg != null && cbg.getAlpha() != alpha) {
+                    cbg.setAlpha(alpha);
+                }
+            }
+        }
+    }
+
+    private void initNavBarInsetReflection() {
+        if (navBarReflectSearched) return;
+        navBarReflectSearched = true;
+        try {
+            Class<?> lpCls = WindowManager.LayoutParams.class;
+            lpProvidedInsetsField = lpCls.getField("providedInsets");
+            lpProvidedInsetsField.setAccessible(true);
+            try {
+                lpParamsForRotationField = lpCls.getField("paramsForRotation");
+                lpParamsForRotationField.setAccessible(true);
+            } catch (Throwable ignored) {
+            }
+            Class<?> ifpCls = Class.forName("android.view.InsetsFrameProvider");
+            ifpGetTypeMethod = ifpCls.getMethod("getType");
+            ifpGetInsetsSizeMethod = ifpCls.getMethod("getInsetsSize");
+            try {
+                ifpSetInsetsSizeMethod = ifpCls.getMethod("setInsetsSize", Insets.class);
+            } catch (Throwable ignored) {
+            }
+            try {
+                ifpInsetsSizeField = ifpCls.getDeclaredField("mInsetsSize");
+                ifpInsetsSizeField.setAccessible(true);
+            } catch (Throwable ignored) {
+            }
+            Field creatorF = ifpCls.getField("CREATOR");
+            ifpCreator = (Parcelable.Creator<?>) creatorF.get(null);
+
+            Class<?> wmgCls = Class.forName("android.view.WindowManagerGlobal");
+            wmgInstance = wmgCls.getDeclaredMethod("getInstance").invoke(null);
+            wmgUpdateViewLayoutMethod = wmgCls.getMethod("updateViewLayout", View.class, ViewGroup.LayoutParams.class);
+        } catch (Throwable t) {
+            Log.w(TAG, "NavBar inset reflection init failed: " + t.getMessage());
+        }
+    }
+
+    private Object cloneInsetsProviderWithSize(Object origProvider, Insets newSize) {
+        if (origProvider == null || !(origProvider instanceof Parcelable) || ifpCreator == null) return null;
+        Parcel p = Parcel.obtain();
+        try {
+            ((Parcelable) origProvider).writeToParcel(p, 0);
+            p.setDataPosition(0);
+            Object copy = ifpCreator.createFromParcel(p);
+            if (ifpSetInsetsSizeMethod != null) {
+                ifpSetInsetsSizeMethod.invoke(copy, newSize);
+            } else if (ifpInsetsSizeField != null) {
+                ifpInsetsSizeField.set(copy, newSize);
+            }
+            return copy;
+        } catch (Throwable t) {
+            Log.w(TAG, "cloneInsetsProviderWithSize failed: " + t.getMessage());
+            return null;
+        } finally {
+            p.recycle();
+        }
+    }
+
+    private boolean patchProvidedInsetsOnLp(WindowManager.LayoutParams targetLp, boolean zeroSpace) {
+        if (targetLp == null || lpProvidedInsetsField == null) return false;
+        try {
+            Object rawArr = lpProvidedInsetsField.get(targetLp);
+            if (rawArr == null || !rawArr.getClass().isArray()) return false;
+            int len = java.lang.reflect.Array.getLength(rawArr);
+            if (len == 0) return false;
+            int navType = WindowInsets.Type.navigationBars();
+            boolean changed = false;
+            Object newArr = java.lang.reflect.Array.newInstance(rawArr.getClass().getComponentType(), len);
+            for (int i = 0; i < len; i++) {
+                Object prov = java.lang.reflect.Array.get(rawArr, i);
+                Object outProv = prov;
+                if (prov != null) {
+                    int type = (Integer) ifpGetTypeMethod.invoke(prov);
+                    if (type == navType) {
+                        Insets cur = (Insets) ifpGetInsetsSizeMethod.invoke(prov);
+                        if (zeroSpace) {
+                            boolean isNonZero = cur == null
+                                || cur.left != 0 || cur.top != 0 || cur.right != 0 || cur.bottom != 0;
+                            if (isNonZero) {
+                                if (savedNavBarInsetSize == null && cur != null
+                                        && (cur.left != 0 || cur.top != 0 || cur.right != 0 || cur.bottom != 0)) {
+                                    savedNavBarInsetSize = cur;
+                                }
+                                Object cloned = cloneInsetsProviderWithSize(prov, Insets.NONE);
+                                if (cloned != null) {
+                                    outProv = cloned;
+                                    changed = true;
+                                }
+                            }
+                        } else {
+                            Insets restore = (savedNavBarInsetSize != null)
+                                ? savedNavBarInsetSize : Insets.of(0, 0, 0, dpInt(20f));
+                            if (cur == null || !restore.equals(cur)) {
+                                Object cloned = cloneInsetsProviderWithSize(prov, restore);
+                                if (cloned != null) {
+                                    outProv = cloned;
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                java.lang.reflect.Array.set(newArr, i, outProv);
+            }
+            if (changed) {
+                lpProvidedInsetsField.set(targetLp, newArr);
+            }
+            return changed;
+        } catch (Throwable t) {
+            Log.w(TAG, "patchProvidedInsetsOnLp failed: " + t.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Zeroes (or restores) NavigationBar0's navigationBars InsetsFrameProvider across all 4 rotations
+     * using fresh deep-cloned LayoutParams so ViewRootImpl.copyFrom() always detects PROVIDED_INSETS_CHANGED
+     * and relayouts immediately — reclaiming the full 60px bottom space while keeping mandatorySystemGestures
+     * (96px) and NavigationBar0 long-press (Circle to Search / Mi AI) 100% functional!
+     */
+    private void syncNavBarInsets(boolean zeroSpace) {
+        if (navBarRoot == null || !navBarRoot.isAttachedToWindow()) return;
+        ViewGroup.LayoutParams rawLp = navBarRoot.getLayoutParams();
+        if (!(rawLp instanceof WindowManager.LayoutParams)) return;
+        initNavBarInsetReflection();
+        if (lpProvidedInsetsField == null || wmgInstance == null || wmgUpdateViewLayoutMethod == null) return;
+        try {
+            WindowManager.LayoutParams curLp = (WindowManager.LayoutParams) rawLp;
+            WindowManager.LayoutParams newLp = new WindowManager.LayoutParams();
+            newLp.copyFrom(curLp);
+            boolean changed = patchProvidedInsetsOnLp(newLp, zeroSpace);
+            if (lpParamsForRotationField != null) {
+                WindowManager.LayoutParams[] curRots = (WindowManager.LayoutParams[]) lpParamsForRotationField.get(curLp);
+                if (curRots != null && curRots.length > 0) {
+                    WindowManager.LayoutParams[] newRots = new WindowManager.LayoutParams[curRots.length];
+                    boolean rotChanged = false;
+                    for (int i = 0; i < curRots.length; i++) {
+                        if (curRots[i] != null) {
+                            WindowManager.LayoutParams rc = new WindowManager.LayoutParams();
+                            rc.copyFrom(curRots[i]);
+                            if (patchProvidedInsetsOnLp(rc, zeroSpace)) {
+                                rotChanged = true;
+                            }
+                            newRots[i] = rc;
+                        }
+                    }
+                    if (rotChanged) {
+                        lpParamsForRotationField.set(newLp, newRots);
+                        changed = true;
+                    }
+                }
+            }
+            if (changed) {
+                wmgUpdateViewLayoutMethod.invoke(wmgInstance, navBarRoot, newLp);
+                Log.i(TAG, "Updated NavigationBar0 navigationBars inset -> "
+                    + (zeroSpace ? "NONE (0px full-screen)" : String.valueOf(savedNavBarInsetSize)));
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "syncNavBarInsets failed: " + t.getMessage());
+        }
+    }
+
+    private void applyGesturePillAlpha(float alpha) {
+        for (int i = 0; i < navBarHandles.size(); i++) {
+            View h = navBarHandles.get(i);
+            if (h == null) continue;
+            if (Math.abs(h.getAlpha() - alpha) > 0.002f) {
+                h.setAlpha(alpha);
+            }
         }
     }
 
@@ -1804,6 +2161,7 @@ public class StatusBarController {
     }
 
     public void applyAll() {
+        syncGesturePillState();
         if (statusBarRoot == null) return;
         ViewGroup host = statusBarIconsFrame != null ? statusBarIconsFrame : statusBarRoot;
 

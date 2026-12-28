@@ -241,6 +241,11 @@
     "doubleTap": "none",
     "longPress": "none"
   },
+  "system": {
+    "hideGesturePill": false,
+    "reclaimGestureSpace": true,
+    "gesturePillAlpha": 0
+  },
   "notifications": {
     "reverseOrder": false,
     "colored": true,

@@ -254,6 +254,11 @@ public class Config {
     public String gestureDoubleTap = "none";   // none, lock, flashlight, expand_qs
     public String gestureLongPress = "none";   // none, lock, flashlight, expand_qs
 
+    // System Tweaks (Global)
+    public boolean systemHideGesturePill = false;   // Transparent home_handle: invisible bar while keeping long-press Circle-to-Search!
+    public boolean systemReclaimGestureSpace = true; // Zero navigationBars inset (60px->0px) so apps & IME expand edge-to-edge while keeping gesture/long-press intact!
+    public int systemGesturePillAlpha = 0;          // 0..100 (%) when systemHideGesturePill is true
+
     // Notification Icons
     public boolean notifReverseOrder = false;
     public boolean notifColored = true;
@@ -632,6 +637,13 @@ public class Config {
                 c.gestureSlideAction = ges.optString("slideAction", c.gestureSlideAction);
                 c.gestureDoubleTap = ges.optString("doubleTap", c.gestureDoubleTap);
                 c.gestureLongPress = ges.optString("longPress", c.gestureLongPress);
+            }
+
+            JSONObject sys = root.optJSONObject("system");
+            if (sys != null) {
+                c.systemHideGesturePill = sys.optBoolean("hideGesturePill", c.systemHideGesturePill);
+                c.systemReclaimGestureSpace = sys.optBoolean("reclaimGestureSpace", c.systemReclaimGestureSpace);
+                c.systemGesturePillAlpha = clamp(sys.optInt("gesturePillAlpha", c.systemGesturePillAlpha), 0, 100);
             }
 
             JSONObject nf = root.optJSONObject("notifications");

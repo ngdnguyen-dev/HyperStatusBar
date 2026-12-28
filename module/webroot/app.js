@@ -112,6 +112,9 @@ const DEFAULT_CONFIG = {
   gestures: {
     slideAction: "none", doubleTap: "none", longPress: "none"
   },
+  system: {
+    hideGesturePill: false, reclaimGestureSpace: true, gesturePillAlpha: 0
+  },
   notifications: { reverseOrder: false, colored: true, color: "#00000000", size: 100, scale: 100, spacing: 0, offsetY: 0 },
   statusIcons: {
     color: "#00000000", size: 100, scale: 100, spacing: 0, offsetY: 0,
@@ -2246,6 +2249,11 @@ function bindAll() {
       const demoClock = (p === "clock.digitsAnim");
       const refreshWeather = (p === "weather.source" || p === "weather.autoSync" || p === "weather.city");
       if (p === "weather.unit") renderWeatherLiveCard();
+      if (p === "system.hideGesturePill" && val === true) {
+        // Đảm bảo không bật "Ẩn chỉ báo" gốc của HyperOS để giữ nguyên 100% cảm ứng ấn giữ tìm kiếm!
+        ksuExec("settings put global hide_gesture_line 0 >/dev/null 2>&1");
+        showToast("Đã ẩn thanh cử chỉ (vẫn giữ nguyên ấn giữ tìm kiếm)!");
+      }
       scheduleLiveSync(true, demoClock, isSliderOrText ? 90 : 0);
       if (refreshWeather) {
         clearTimeout(window._wpoll);

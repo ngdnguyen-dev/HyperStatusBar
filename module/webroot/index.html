@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
-  <link rel="stylesheet" href="style.css?v=311" />
+  <link rel="stylesheet" href="style.css?v=320" />
 </head>
 <body>
   <!-- Thanh tiêu đề cố định -->
@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">3.1.1</span>
+        <span class="ver-pill">3.2.0</span>
       </div>
     </div>
     <div class="top-actions">
@@ -233,7 +233,7 @@
         </button>
         <button class="menu-row" data-nav="other">
           <div class="item-icon">🛠</div>
-          <div class="item-text"><b>Tuỳ chọn hệ thống khác</b><small>Khoá 120Hz, tắt Joyose, chỉnh DPI, Hiện chấm chạm, Nguồn nhanh</small></div>
+          <div class="item-text"><b>Tuỳ chọn hệ thống khác</b><small>Ẩn thanh cử chỉ vẫn giữ ấn giữ, khoá 120Hz, tắt Joyose, chỉnh DPI, Nguồn nhanh</small></div>
           <span class="chev">›</span>
         </button>
       </div>
@@ -1290,6 +1290,32 @@
     <!-- ==================== TUỲ CHỌN HỆ THỐNG KHÁC ==================== -->
     <div id="page-other" class="page">
       <div class="sub-banner"><div class="item-icon">🛠</div><b>Tuỳ chọn hệ thống nhanh (Root)</b></div>
+
+      <div class="group-title">Thanh cử chỉ đáy màn hình (Gesture Bar)</div>
+      <div class="group-card">
+        <div class="row-item">
+          <div class="item-icon sm">━</div>
+          <div class="item-text">
+            <b>Ẩn thanh cử chỉ (Vẫn dùng được ấn giữ)</b>
+            <small>Làm tàng hình thanh trắng đáy màn hình nhưng giữ 100% tính năng ấn giữ (Khoanh tròn tìm kiếm / Dịch màn hình) &amp; vuốt chuyển ứng dụng — không bị mất ấn giữ như cài đặt gốc HyperOS!</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="system.hideGesturePill" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">↕</div>
+          <div class="item-text">
+            <b>Gỡ khoảng trống đáy màn hình (Tràn viền thực thụ)</b>
+            <small>Đưa vùng đệm navigationBars về 0px để ứng dụng, game &amp; bàn phím hiển thị sát đáy không còn khoảng thừa — vẫn giữ nguyên vùng cảm ứng ấn giữ 32dp!</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="system.reclaimGestureSpace" /><span class="slider"></span></label>
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">◐</div><span>Độ hiển thị thanh cử chỉ khi bật (0% = Ẩn hoàn toàn)</span><b class="val" data-val="system.gesturePillAlpha">0</b></div>
+          <input type="range" min="0" max="100" step="5" data-path="system.gesturePillAlpha" />
+        </div>
+      </div>
+
+      <div class="group-title">Tối ưu hiển thị &amp; Hệ thống</div>
       <div class="group-card">
         <div class="row-item">
           <div class="item-icon sm">⚡</div>
@@ -1414,6 +1440,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=311"></script>
+  <script src="app.js?v=320"></script>
 </body>
 </html>
