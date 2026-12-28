@@ -38,7 +38,7 @@ const DEFAULT_CONFIG = {
   dualRow: {
     enabled: true, showOnLockscreen: true, controlCenterBarMode: "smart", landscapeMode: "auto_single",
     autoCollapseLeft: true, autoCollapseRight: false, autoCollapseMode: "auto",
-    collapsedScale: 110, collapsedMargin: -1, autoCollapseAnim: true,
+    collapsedScale: 110, collapsedMargin: -1, autoCollapseAnim: true, animDuration: 320,
     heightPx: 0, marginTop: 0, marginBottom: 2, marginHoriz: 0, marginCorners: 20,
     row1MarginLeft: 18, row1MarginRight: 18, row2MarginLeft: 6, row2MarginRight: 6,
     row1OffsetY: 0, row2OffsetY: 0, collapsedOffsetY: 0, rowGap: 0, slotGap: 2,
@@ -142,7 +142,46 @@ const DEFAULT_CONFIG = {
       row3Right: ["netspeed", "status_icons"]
     },
     profile3: {}
+  },
+  landscape: {
+    mode: "custom",
+    dualRow: false,
+    independentConfig: true,
+    cutoutAvoid: true,
+    allowIsland3Row: false,
+    heightPx: 0,
+    scale: 100,
+    marginTop: 0,
+    marginBottom: 0,
+    marginHoriz: 10,
+    row1MarginLeft: 8,
+    row1MarginRight: 8,
+    row2MarginLeft: 6,
+    row2MarginRight: 6,
+    row1OffsetY: 0,
+    row2OffsetY: 0,
+    rowGap: 0,
+    slotGap: 3,
+    leftRatio: 50,
+    autoCollapseLeft: true,
+    autoCollapseRight: false,
+    layout: {
+      topLeft: ["clock", "date", "notifications"],
+      bottomLeft: [],
+      topRight: ["status_icons", "netspeed", "wifi", "mobile", "battery"],
+      bottomRight: [],
+      center: []
+    },
+    profile: {}
   }
+};
+
+const DEFAULT_LANDSCAPE_LAYOUT = {
+  topLeft: ["clock", "date", "notifications"],
+  bottomLeft: [],
+  topRight: ["status_icons", "netspeed", "wifi", "mobile", "battery"],
+  bottomRight: [],
+  center: []
 };
 
 const DEFAULT_LAYOUT3 = {
@@ -175,6 +214,7 @@ let pvLightMode = false;
 let pvHasNotif = true;
 let pvIslandOn = false;
 let deviceIslandTestOn = false;
+let deviceLandTestOn = false;
 let pvColonOn = true;
 let pvWeatherRaf = null;
 let pvWeatherState = null;
@@ -257,6 +297,9 @@ function effectivePath(p) {
   if (editingProfile === "3row" && isProfile3Path(p)) {
     return "island.profile3." + p;
   }
+  if (editingProfile === "landscape" && isProfile3Path(p)) {
+    return "landscape.profile." + p;
+  }
   return p;
 }
 
@@ -271,6 +314,25 @@ function ensureProfile3() {
       cfg.island.profile3[sec] = structuredClone(base);
     } else {
       cfg.island.profile3[sec] = deepMerge(structuredClone(base), cfg.island.profile3[sec]);
+    }
+  });
+}
+
+function ensureLandscapeProfile() {
+  if (!cfg.landscape) cfg.landscape = structuredClone(DEFAULT_CONFIG.landscape);
+  if (!cfg.landscape.layout) cfg.landscape.layout = structuredClone(DEFAULT_LANDSCAPE_LAYOUT);
+  ["topLeft", "bottomLeft", "topRight", "bottomRight", "center"].forEach((z) => {
+    if (!Array.isArray(cfg.landscape.layout[z])) cfg.landscape.layout[z] = [];
+  });
+  if (!cfg.landscape.profile || typeof cfg.landscape.profile !== "object") {
+    cfg.landscape.profile = {};
+  }
+  PROFILE3_SECTIONS.forEach((sec) => {
+    const base = cfg[sec] || DEFAULT_CONFIG[sec] || {};
+    if (!cfg.landscape.profile[sec] || typeof cfg.landscape.profile[sec] !== "object") {
+      cfg.landscape.profile[sec] = structuredClone(base);
+    } else {
+      cfg.landscape.profile[sec] = deepMerge(structuredClone(base), cfg.landscape.profile[sec]);
     }
   });
 }
@@ -291,7 +353,33 @@ function reset3RowProfile() {
   });
 }
 
+function copy2RowToLandscape() {
+  ensureLandscapeProfile();
+  cfg.landscape.profile = {};
+  PROFILE3_SECTIONS.forEach((sec) => {
+    cfg.landscape.profile[sec] = structuredClone(cfg[sec] || DEFAULT_CONFIG[sec] || {});
+  });
+}
+
+function resetLandscapeProfile() {
+  const mode = (cfg.landscape && cfg.landscape.mode) || "custom";
+  cfg.landscape = structuredClone(DEFAULT_CONFIG.landscape);
+  cfg.landscape.mode = mode;
+  ensureLandscapeProfile();
+}
+
 function getPreviewCfg() {
+  if (editingProfile === "landscape") {
+    const land = cfg.landscape || DEFAULT_CONFIG.landscape;
+    if (land.mode === "custom" && land.independentConfig !== false && land.profile) {
+      const merged = { ...cfg };
+      PROFILE3_SECTIONS.forEach((sec) => {
+        merged[sec] = { ...(cfg[sec] || {}), ...(land.profile[sec] || {}) };
+      });
+      return merged;
+    }
+    return cfg;
+  }
   const isl = cfg.island || DEFAULT_CONFIG.island;
   const islMode = isl.mode || "auto_3row";
   const want3RowPv = islMode === "always_3row" || (islMode === "auto_3row" && pvIslandOn);
@@ -869,23 +957,34 @@ function renderLivePreview() {
   const batBar = document.getElementById("pvBatBar");
   const subInfo = document.getElementById("pvSubInfo");
 
-  shell.className = "live-sb-shell " + (pvLightMode ? "light" : "dark");
+  shell.className = "live-sb-shell " + (pvLightMode ? "light" : "dark") + (editingProfile === "landscape" ? " land-mode" : "");
   const baseTint = pvLightMode ? "#1b1f26" : "#ffffff";
 
+  const isLandPv = editingProfile === "landscape";
+  const land = cfg.landscape || DEFAULT_CONFIG.landscape;
   const isl = cfg.island || DEFAULT_CONFIG.island;
   const islMode = isl.mode || "auto_3row";
-  const want3RowPv = islMode === "always_3row" || (islMode === "auto_3row" && pvIslandOn);
-  const showIslandPill = pvIslandOn;
+  const want3RowPv = !isLandPv && (islMode === "always_3row" || (islMode === "auto_3row" && pvIslandOn));
+  const showIslandPill = !isLandPv && pvIslandOn;
   const c = getPreviewCfg();
 
-  // Chiều cao tương đối theo heightPx (hỗ trợ chiều cao riêng khi 3 dòng)
-  const effH = (want3RowPv && isl.heightPx > 0) ? isl.heightPx : cfg.dualRow.heightPx;
-  const hPx = effH > 0 ? Math.max(32, Math.round(effH * 0.38)) : (want3RowPv ? 48 : 44);
+  // Chiều cao tương đối theo heightPx (hỗ trợ chiều cao riêng cho 3 dòng & Máy ngang)
+  const effH = isLandPv
+    ? (land.heightPx > 0 ? land.heightPx : 0)
+    : ((want3RowPv && isl.heightPx > 0) ? isl.heightPx : cfg.dualRow.heightPx);
+  const hPx = effH > 0
+    ? Math.max(28, Math.round(effH * 0.38))
+    : (isLandPv ? (land.dualRow ? 42 : 34) : (want3RowPv ? 48 : 44));
   shell.style.height = hPx + "px";
 
-  subInfo.textContent = want3RowPv
-    ? (isl.independentConfig !== false ? "3 hàng (Riêng)" : "3 hàng (Đảo)")
-    : `${cfg.dualRow.enabled ? "2 hàng" : "1 hàng"}`;
+  if (isLandPv) {
+    const mNames = { custom: land.dualRow ? "Ngang 2 hàng" : "Ngang 1 hàng", auto_single: "Ngang gọn 1H", no_cam_gap: "Ngang 2H dọc", keep: "Ngang như dọc", stock: "Ngang (Gốc)" };
+    subInfo.textContent = mNames[land.mode || "custom"] || "Máy ngang";
+  } else {
+    subInfo.textContent = want3RowPv
+      ? (isl.independentConfig !== false ? "3 hàng (Riêng)" : "3 hàng (Đảo)")
+      : `${cfg.dualRow.enabled ? "2 hàng" : "1 hàng"}`;
+  }
 
   // Thanh pin trên/dưới
   if (cfg.enabled && c.battery.barEnabled) {
@@ -919,13 +1018,24 @@ function renderLivePreview() {
     return;
   }
 
+  // Xem trước chế độ Máy ngang chọn Thanh HyperOS gốc
+  if (isLandPv && land.mode === "stock") {
+    batBar.style.display = "none";
+    content.style.padding = "0 12px";
+    content.innerHTML = `<div style="text-align:center;font-size:11px;opacity:0.75;">📱 Khi xoay ngang sẽ dùng thanh trạng thái HyperOS gốc</div>`;
+    stopPreviewWeatherAnim();
+    return;
+  }
+
   // Lề trên/dưới + lề riêng cho từng dòng (Hàng 1 & Hàng 2) + khoảng cách & dịch chuyển dọc
-  const baseH = Math.round((want3RowPv ? (isl.marginHoriz || 0) : (cfg.dualRow.marginHoriz || 0)) * 0.4);
-  const topMVal = want3RowPv ? (isl.marginTop ?? 1) : (cfg.dualRow.marginTop || 0);
-  const botMVal = want3RowPv ? (isl.marginBottom ?? 1) : (cfg.dualRow.marginBottom ?? 2);
+  const useLandCustom = isLandPv && land.mode === "custom";
+  const baseH = Math.round((want3RowPv ? (isl.marginHoriz || 0) : (useLandCustom ? (land.marginHoriz ?? 10) : (cfg.dualRow.marginHoriz || 0))) * 0.4);
+  const landCutLeft = (isLandPv && land.cutoutAvoid !== false) ? 20 : 0;
+  const topMVal = want3RowPv ? (isl.marginTop ?? 1) : (useLandCustom ? (land.marginTop || 0) : (cfg.dualRow.marginTop || 0));
+  const botMVal = want3RowPv ? (isl.marginBottom ?? 1) : (useLandCustom ? (land.marginBottom || 0) : (cfg.dualRow.marginBottom ?? 2));
   const padTop = Math.round(topMVal * 0.35) + (c.battery.barEnabled && c.battery.barStyle !== "bottom" ? c.battery.barThickness + 1 : 0);
   const padBot = Math.round(botMVal * 0.35) + (c.battery.barEnabled && c.battery.barStyle === "bottom" ? c.battery.barThickness + 1 : 0);
-  content.style.padding = `${padTop}px ${baseH}px ${padBot}px ${baseH}px`;
+  content.style.padding = `${padTop}px ${baseH}px ${padBot}px ${baseH + landCutLeft}px`;
   if (c.style && c.style.textShadow) {
     const a = Math.max(0.18, Math.min(0.92, (c.style.shadowStrength || 60) / 100)).toFixed(2);
     content.style.textShadow = pvLightMode ? `0 1px 2px rgba(255,255,255,${a})` : `0 1px 2.5px rgba(0,0,0,${a})`;
@@ -933,24 +1043,30 @@ function renderLivePreview() {
     content.style.textShadow = "none";
   }
 
-  const r1L = Math.round((cfg.dualRow.row1MarginLeft ?? 18) * 0.45);
-  const r1R = Math.round((cfg.dualRow.row1MarginRight ?? 18) * 0.45);
-  const r2L = Math.round((cfg.dualRow.row2MarginLeft ?? 10) * 0.45);
-  const r2R = Math.round((cfg.dualRow.row2MarginRight ?? 10) * 0.45);
-  const rGap = Math.round((cfg.dualRow.rowGap || 0) * 0.45);
-  const r1Dy = Math.round((cfg.dualRow.row1OffsetY || 0) * 0.45);
-  const r2Dy = Math.round((cfg.dualRow.row2OffsetY || 0) * 0.45);
-  const colDy = Math.round((cfg.dualRow.collapsedOffsetY || 0) * 0.45);
+  const r1L = Math.round(((useLandCustom ? land.row1MarginLeft : cfg.dualRow.row1MarginLeft) ?? 18) * 0.45);
+  const r1R = Math.round(((useLandCustom ? land.row1MarginRight : cfg.dualRow.row1MarginRight) ?? 18) * 0.45);
+  const r2L = Math.round(((useLandCustom ? land.row2MarginLeft : cfg.dualRow.row2MarginLeft) ?? 10) * 0.45);
+  const r2R = Math.round(((useLandCustom ? land.row2MarginRight : cfg.dualRow.row2MarginRight) ?? 10) * 0.45);
+  const rGap = Math.round(((useLandCustom ? land.rowGap : cfg.dualRow.rowGap) || 0) * 0.45);
+  const r1Dy = Math.round(((useLandCustom ? land.row1OffsetY : cfg.dualRow.row1OffsetY) || 0) * 0.45);
+  const r2Dy = Math.round(((useLandCustom ? land.row2OffsetY : cfg.dualRow.row2OffsetY) || 0) * 0.45);
+  const colDy = useLandCustom ? r1Dy : Math.round((cfg.dualRow.collapsedOffsetY || 0) * 0.45);
   const padH = r1L;
 
-  const leftW = want3RowPv ? (isl.leftRatio || 50) : (cfg.dualRow.leftRatio || 50);
+  const leftW = want3RowPv ? (isl.leftRatio || 50) : (useLandCustom ? (land.leftRatio || 50) : (cfg.dualRow.leftRatio || 50));
   const rightW = 100 - leftW;
-  const camW = (cfg.dualRow.cameraLocation === "none" || cfg.dualRow.cameraWidth <= 0) ? 0 : Math.round(cfg.dualRow.cameraWidth * 0.34);
+  const camW = (isLandPv && land.mode !== "keep")
+    ? 0
+    : ((cfg.dualRow.cameraLocation === "none" || cfg.dualRow.cameraWidth <= 0) ? 0 : Math.round(cfg.dualRow.cameraWidth * 0.34));
   const pillStyle = c.iconBg.enabled
     ? `background:${argbToCss(c.iconBg.color)};border-radius:${c.iconBg.cornerRadius}px;padding:1px 5px;`
     : "";
 
-  const slotGap = cfg.dualRow.slotGap ?? 2;
+  const slotGap = useLandCustom ? (land.slotGap ?? 3) : (cfg.dualRow.slotGap ?? 2);
+  const effLayout = useLandCustom ? (land.layout || DEFAULT_LANDSCAPE_LAYOUT) : cfg.layout;
+  const effDualRow = useLandCustom ? !!land.dualRow : (isLandPv && land.mode === "auto_single" ? false : !!cfg.dualRow.enabled);
+  const effClockSpan = !useLandCustom && !isLandPv && !!cfg.dualRow.clockSpan2Rows;
+  const landScaleCss = useLandCustom && (land.scale || 100) !== 100 ? `scale(${(land.scale / 100).toFixed(2)})` : "";
   const getExtraGap = (s) => ({
     mobile: c.signal.spacing || 0,
     wifi: c.signal.wifiSpacing || 0,
@@ -968,7 +1084,7 @@ function renderLivePreview() {
 
   const makeZone = (list, align) => {
     const items = (list || [])
-      .filter(s => !(cfg.dualRow.enabled && cfg.dualRow.clockSpan2Rows && s === "clock"))
+      .filter(s => !(effDualRow && effClockSpan && s === "clock"))
       .map((s) => ({ s, html: renderSlotPreview(s, baseTint, false, c) }))
       .filter(x => !!x.html);
     const html = items.map((x, idx) => {
@@ -976,21 +1092,22 @@ function renderLivePreview() {
       return `<span style="display:inline-flex;align-items:center;margin-left:${ml}px">${x.html}</span>`;
     }).join("");
     const st = html && pillStyle ? pillStyle : "";
-    return `<div class="pv-side ${align}" style="flex:${align==='left'?leftW:rightW};"><span style="display:inline-flex;align-items:center;${st}">${html}</span></div>`;
+    const scTf = landScaleCss ? `transform:${landScaleCss};transform-origin:${align === "left" ? "left" : "right"} center;` : "";
+    return `<div class="pv-side ${align}" style="flex:${align==='left'?leftW:rightW};"><span style="display:inline-flex;align-items:center;${st}${scTf}">${html}</span></div>`;
   };
 
   const makeRow = (lList, rList, showCamSpacer, includeCenter, pL, pR, extraStyle = "") => {
     const camSpacer = showCamSpacer && camW > 0
       ? `<div class="pv-cam-hole" style="width:${camW}px"></div>`
       : "";
-    const centerHtml = includeCenter && cfg.layout.center.length && cfg.dualRow.showCenterWhenIsland
-      ? `<div class="pv-side center">${cfg.layout.center.map(s => renderSlotPreview(s, baseTint, false, c)).join("")}</div>`
+    const centerHtml = includeCenter && (effLayout.center || []).length && (useLandCustom || cfg.dualRow.showCenterWhenIsland)
+      ? `<div class="pv-side center">${effLayout.center.map(s => renderSlotPreview(s, baseTint, false, c)).join("")}</div>`
       : "";
 
     let mid = "";
-    if (cfg.dualRow.cameraLocation === "left") {
+    if (!isLandPv && cfg.dualRow.cameraLocation === "left") {
       mid = camSpacer + makeZone(lList, "left") + centerHtml + makeZone(rList, "right");
-    } else if (cfg.dualRow.cameraLocation === "right") {
+    } else if (!isLandPv && cfg.dualRow.cameraLocation === "right") {
       mid = makeZone(lList, "left") + centerHtml + makeZone(rList, "right") + camSpacer;
     } else {
       mid = makeZone(lList, "left") + (centerHtml || camSpacer) + makeZone(rList, "right");
@@ -998,9 +1115,11 @@ function renderLivePreview() {
     return `<div class="pv-row" style="padding-left:${pL}px;padding-right:${pR}px;${extraStyle}">${mid}</div>`;
   };
 
-  // Vẽ đúng 1 nốt ruồi camera duy nhất tại vị trí thật
+  // Vẽ đúng 1 nốt ruồi camera duy nhất tại vị trí thật (hoặc bên cạnh trái khi xem trước Máy ngang)
   let singleCamDot = "";
-  if (cfg.dualRow.cameraLocation !== "none" && camW > 0) {
+  if (isLandPv && land.cutoutAvoid !== false) {
+    singleCamDot = `<div class="pv-cam-dot" title="Cụm camera bên cạnh khi xoay ngang" style="position:absolute;top:50%;left:6px;transform:translateY(-50%);z-index:4;pointer-events:none;"></div>`;
+  } else if (!isLandPv && cfg.dualRow.cameraLocation !== "none" && camW > 0) {
     const posStyle = cfg.dualRow.cameraLocation === "left"
       ? `left:${padH + Math.round(camW / 2)}px;`
       : (cfg.dualRow.cameraLocation === "right"
@@ -1090,16 +1209,17 @@ function renderLivePreview() {
          </div>`
       : singleCamDot;
     content.innerHTML = pillOverlay + `<div class="pv-cols-wrap">${leftColHtml}${midSpacer}${rightColHtml}</div>`;
-  } else if (cfg.dualRow.enabled) {
+  } else if (effDualRow) {
     const camTop = cfg.dualRow.cameraPosition === "top" || cfg.dualRow.cameraPosition === "both";
     const camBot = cfg.dualRow.cameraPosition === "bottom" || cfg.dualRow.cameraPosition === "both";
     const acMode = cfg.dualRow.autoCollapseMode || "auto";
-    const colScale = (cfg.dualRow.collapsedScale || 100) / 100;
-    const customColM = (cfg.dualRow.collapsedMargin ?? -1) >= 0 ? Math.round((cfg.dualRow.collapsedMargin || 0) * 0.45) : -1;
+    const baseSc = useLandCustom ? ((land.scale || 100) / 100) : 1;
+    const colScale = baseSc * ((cfg.dualRow.collapsedScale || 100) / 100);
+    const customColM = (!useLandCustom && (cfg.dualRow.collapsedMargin ?? -1) >= 0) ? Math.round((cfg.dualRow.collapsedMargin || 0) * 0.45) : -1;
 
     const renderZoneInner = (list) => {
       const items = (list || [])
-        .filter(s => !(cfg.dualRow.enabled && cfg.dualRow.clockSpan2Rows && s === "clock"))
+        .filter(s => !(effDualRow && effClockSpan && s === "clock"))
         .map((s) => ({ s, html: renderSlotPreview(s, baseTint, false, c) }))
         .filter(x => !!x.html);
       const html = items.map((x, idx) => {
@@ -1126,48 +1246,51 @@ function renderLivePreview() {
       const colM = customColM >= 0 ? customColM : m1;
 
       if (botEmpty && !topEmpty) {
-        return `<div class="pv-col" style="flex:${sideFlex};"><div class="pv-col-row ${side}" style="${mProp}:${colM}px;transform:translateY(${colDy}px) scale(${colScale});">${topR.wrapped}</div></div>`;
+        return `<div class="pv-col" style="flex:${sideFlex};"><div class="pv-col-row ${side}" style="${mProp}:${colM}px;transform:translateY(${colDy}px) scale(${colScale.toFixed(2)});">${topR.wrapped}</div></div>`;
       }
       if (topEmpty && !botEmpty) {
-        return `<div class="pv-col" style="flex:${sideFlex};"><div class="pv-col-row ${side}" style="${mProp}:${colM}px;transform:translateY(${colDy}px) scale(${colScale});">${botR.wrapped}</div></div>`;
+        return `<div class="pv-col" style="flex:${sideFlex};"><div class="pv-col-row ${side}" style="${mProp}:${colM}px;transform:translateY(${colDy}px) scale(${colScale.toFixed(2)});">${botR.wrapped}</div></div>`;
       }
+      const scStr = baseSc !== 1 ? ` scale(${baseSc.toFixed(2)})` : "";
       return `<div class="pv-col" style="flex:${sideFlex};">
-        <div class="pv-col-row ${side}" style="${mProp}:${m1}px;transform:translateY(${r1Dy}px);">${topR.wrapped}</div>
-        <div class="pv-col-row ${side}" style="${mProp}:${m2}px;margin-top:${rGap}px;transform:translateY(${r2Dy}px);">${botR.wrapped}</div>
+        <div class="pv-col-row ${side}" style="${mProp}:${m1}px;transform:translateY(${r1Dy}px)${scStr};">${topR.wrapped}</div>
+        <div class="pv-col-row ${side}" style="${mProp}:${m2}px;margin-top:${rGap}px;transform:translateY(${r2Dy}px)${scStr};">${botR.wrapped}</div>
       </div>`;
     };
 
-    const legacyAsymCam = !cfg.dualRow.autoCollapseLeft && !cfg.dualRow.autoCollapseRight
+    const acLeft = useLandCustom ? !!land.autoCollapseLeft : !!cfg.dualRow.autoCollapseLeft;
+    const acRight = useLandCustom ? !!land.autoCollapseRight : !!cfg.dualRow.autoCollapseRight;
+    const legacyAsymCam = !useLandCustom && !cfg.dualRow.autoCollapseLeft && !cfg.dualRow.autoCollapseRight
       && (cfg.dualRow.cameraPosition === "top" || cfg.dualRow.cameraPosition === "bottom");
 
-    if (cfg.dualRow.clockSpan2Rows && c.clock.show) {
-      const leftColHtml = buildColHtml("left", cfg.layout.topLeft, cfg.layout.bottomLeft, !!cfg.dualRow.autoCollapseLeft, 0, 0);
-      const rightColHtml = buildColHtml("right", cfg.layout.topRight, cfg.layout.bottomRight, !!cfg.dualRow.autoCollapseRight, 0, 0);
+    if (effClockSpan && c.clock.show) {
+      const leftColHtml = buildColHtml("left", effLayout.topLeft, effLayout.bottomLeft, acLeft, 0, 0);
+      const rightColHtml = buildColHtml("right", effLayout.topRight, effLayout.bottomRight, acRight, 0, 0);
       const camSpacer = camW > 0 ? `<div class="pv-cam-hole" style="width:${camW}px"></div>` : "";
-      const centerHtml = cfg.layout.center.length && cfg.dualRow.showCenterWhenIsland
-        ? `<div class="pv-side center">${cfg.layout.center.map(s => renderSlotPreview(s, baseTint, false, c)).join("")}</div>` : "";
+      const centerHtml = (effLayout.center || []).length && cfg.dualRow.showCenterWhenIsland
+        ? `<div class="pv-side center">${effLayout.center.map(s => renderSlotPreview(s, baseTint, false, c)).join("")}</div>` : "";
       content.innerHTML = singleCamDot + `<div class="pv-cols-wrap" style="gap:4px;padding:0 ${r1R}px 0 ${r1L}px;">
         ${renderSlotPreview("clock", baseTint, false, c)}
         ${leftColHtml}${centerHtml || camSpacer}${rightColHtml}
       </div>`;
     } else if (!legacyAsymCam) {
-      const leftColHtml = buildColHtml("left", cfg.layout.topLeft, cfg.layout.bottomLeft, !!cfg.dualRow.autoCollapseLeft, r1L, r2L);
-      const rightColHtml = buildColHtml("right", cfg.layout.topRight, cfg.layout.bottomRight, !!cfg.dualRow.autoCollapseRight, r1R, r2R);
+      const leftColHtml = buildColHtml("left", effLayout.topLeft, effLayout.bottomLeft, acLeft, r1L, r2L);
+      const rightColHtml = buildColHtml("right", effLayout.topRight, effLayout.bottomRight, acRight, r1R, r2R);
       const camSpacer = camW > 0 ? `<div class="pv-cam-hole" style="width:${camW}px"></div>` : "";
-      const centerHtml = cfg.layout.center.length && cfg.dualRow.showCenterWhenIsland
-        ? `<div class="pv-side center">${cfg.layout.center.map(s => renderSlotPreview(s, baseTint, false, c)).join("")}</div>` : "";
+      const centerHtml = (effLayout.center || []).length && (useLandCustom || cfg.dualRow.showCenterWhenIsland)
+        ? `<div class="pv-side center">${effLayout.center.map(s => renderSlotPreview(s, baseTint, false, c)).join("")}</div>` : "";
       let mid = "";
-      if (cfg.dualRow.cameraLocation === "left") mid = camSpacer + leftColHtml + centerHtml + rightColHtml;
-      else if (cfg.dualRow.cameraLocation === "right") mid = leftColHtml + centerHtml + rightColHtml + camSpacer;
+      if (!isLandPv && cfg.dualRow.cameraLocation === "left") mid = camSpacer + leftColHtml + centerHtml + rightColHtml;
+      else if (!isLandPv && cfg.dualRow.cameraLocation === "right") mid = leftColHtml + centerHtml + rightColHtml + camSpacer;
       else mid = leftColHtml + (centerHtml || camSpacer) + rightColHtml;
       content.innerHTML = singleCamDot + `<div class="pv-cols-wrap">${mid}</div>`;
     } else {
       content.innerHTML = singleCamDot
-        + makeRow(cfg.layout.topLeft, cfg.layout.topRight, camTop, true, r1L, r1R)
-        + makeRow(cfg.layout.bottomLeft, cfg.layout.bottomRight, camBot, false, r2L, r2R, `margin-top:${rGap}px;`);
+        + makeRow(effLayout.topLeft, effLayout.topRight, camTop, true, r1L, r1R)
+        + makeRow(effLayout.bottomLeft, effLayout.bottomRight, camBot, false, r2L, r2R, `margin-top:${rGap}px;`);
     }
   } else {
-    content.innerHTML = singleCamDot + makeRow(cfg.layout.topLeft, cfg.layout.topRight, true, true, r1L, r1R);
+    content.innerHTML = singleCamDot + makeRow(effLayout.topLeft, effLayout.topRight, true, true, r1L, r1R);
   }
 
   // Nếu bật giả lập Đảo mà chế độ 3 dòng đang tắt -> vẫn vẽ viên thuốc Đảo đè lên để so sánh!
@@ -1576,14 +1699,39 @@ function stopPreviewWeatherAnim() {
   }
 }
 
-// ==================== BẢNG KÉO THẢ 4 GÓC ====================
+// ==================== BẢNG KÉO THẢ 4 GÓC (2 DÒNG & MÁY NGANG) ====================
+function getActiveBoardLayout() {
+  if (editingProfile === "landscape") {
+    ensureLandscapeProfile();
+    return cfg.landscape.layout;
+  }
+  return cfg.layout;
+}
+
 function renderBoard() {
-  const zones = ["topLeft", "topRight", "bottomLeft", "bottomRight", "center"];
+  const layoutObj = getActiveBoardLayout();
+  const isLand = editingProfile === "landscape";
+  const showRow2 = !isLand || !!(cfg.landscape && cfg.landscape.dualRow);
+
+  const midTag = document.getElementById("boardHeadMid");
+  if (midTag) {
+    midTag.classList.toggle("hidden", !isLand);
+    midTag.textContent = showRow2 ? "📱 MÁY NGANG (2H)" : "📱 MÁY NGANG (1H)";
+  }
+  document.getElementById("boardRow2Div")?.classList.toggle("hidden", !showRow2);
+  document.getElementById("boardRow2Wrap")?.classList.toggle("hidden", !showRow2);
+  document.querySelectorAll('[data-move="bottomLeft"], [data-move="bottomRight"]').forEach((btn) => {
+    btn.classList.toggle("hidden", !showRow2);
+  });
+
+  const zones = showRow2 ? ["topLeft", "topRight", "bottomLeft", "bottomRight", "center"] : ["topLeft", "topRight", "center"];
   const used = new Set();
-  zones.forEach((z) => {
+  ["topLeft", "topRight", "bottomLeft", "bottomRight", "center"].forEach((z) => {
     const el = document.getElementById("zone_" + z);
+    if (!el) return;
     el.innerHTML = "";
-    (cfg.layout[z] || []).forEach((id) => {
+    if (!zones.includes(z)) return;
+    (layoutObj[z] || []).forEach((id) => {
       used.add(id);
       el.appendChild(createTile(id, z));
     });
@@ -1658,16 +1806,21 @@ function createTile(id, zone) {
 }
 
 function moveTileTo(id, targetZone) {
+  const layoutObj = getActiveBoardLayout();
   ["topLeft", "topRight", "bottomLeft", "bottomRight", "center"].forEach((z) => {
-    cfg.layout[z] = (cfg.layout[z] || []).filter((x) => x !== id);
+    layoutObj[z] = (layoutObj[z] || []).filter((x) => x !== id);
   });
-  if (targetZone !== "hidden") cfg.layout[targetZone].push(id);
+  if (targetZone !== "hidden") {
+    if (!Array.isArray(layoutObj[targetZone])) layoutObj[targetZone] = [];
+    layoutObj[targetZone].push(id);
+  }
   renderBoard();
 }
 
 function shiftTile(dir) {
   if (!activeTile || activeTile.zone === "hidden") return;
-  const list = cfg.layout[activeTile.zone];
+  const layoutObj = getActiveBoardLayout();
+  const list = layoutObj[activeTile.zone];
   const idx = list.indexOf(activeTile.id);
   const nxt = idx + dir;
   if (idx < 0 || nxt < 0 || nxt >= list.length) return;
@@ -1805,7 +1958,7 @@ function syncBoard3Mount() {
 }
 
 function setEditingProfile(mode, silentToast = false) {
-  editingProfile = mode === "3row" ? "3row" : "2row";
+  editingProfile = (mode === "3row" || mode === "landscape") ? mode : "2row";
   if (editingProfile === "3row") {
     ensureProfile3();
     if (cfg.island.independentConfig === false) {
@@ -1813,24 +1966,45 @@ function setEditingProfile(mode, silentToast = false) {
       scheduleLiveSync(true, false, 0);
     }
     setPvIslandState(true);
+  } else if (editingProfile === "landscape") {
+    ensureLandscapeProfile();
+    if (cfg.landscape.mode !== "custom" && cfg.landscape.mode !== "stock") {
+      cfg.landscape.mode = "custom";
+      scheduleLiveSync(true, false, 0);
+    }
+    if (cfg.landscape.independentConfig === false) {
+      cfg.landscape.independentConfig = true;
+      scheduleLiveSync(true, false, 0);
+    }
+    setPvIslandState(false);
   } else {
     setPvIslandState(false);
   }
   document.getElementById("pfTab2")?.classList.toggle("active", editingProfile === "2row");
   document.getElementById("pfTab3")?.classList.toggle("active", editingProfile === "3row");
+  document.getElementById("pfTabLand")?.classList.toggle("active", editingProfile === "landscape");
   document.getElementById("pf3Strip")?.classList.toggle("hidden", editingProfile !== "3row");
+  document.getElementById("pfLandStrip")?.classList.toggle("hidden", editingProfile !== "landscape");
   document.body.classList.toggle("editing-3row", editingProfile === "3row");
+  document.body.classList.toggle("editing-land", editingProfile === "landscape");
   syncBoard3Mount();
   renderAll();
   if (!silentToast) {
-    showToast(editingProfile === "3row"
-      ? "Đang chỉnh Hồ sơ 3 dòng (Độc lập) — mọi mục lưu riêng cho 3 dòng!"
-      : "Đang chỉnh Hồ sơ 2 dòng (Bình thường)");
+    const msgs = {
+      "3row": "Đang chỉnh Hồ sơ 3 dòng (Độc lập) — mọi mục lưu riêng cho 3 dòng!",
+      "landscape": "Đang chỉnh Hồ sơ Máy ngang (Độc lập) — mọi mục lưu riêng cho màn ngang!",
+      "2row": "Đang chỉnh Hồ sơ 2 dòng (Màn hình dọc)"
+    };
+    showToast(msgs[editingProfile] || msgs["2row"]);
   }
 }
 
 async function toggleDeviceIslandPreview() {
   deviceIslandTestOn = !deviceIslandTestOn;
+  if (deviceIslandTestOn && deviceLandTestOn) {
+    deviceLandTestOn = false;
+    syncLandPreviewButtons();
+  }
   const btn = document.getElementById("btnTestIslandDevice");
   if (btn) {
     btn.textContent = deviceIslandTestOn ? "⏹ Dừng thử" : "▶ Thử ngay";
@@ -1852,8 +2026,48 @@ async function toggleDeviceIslandPreview() {
   showToast(deviceIslandTestOn ? "Đã bật chế độ thử 3 dòng trên máy thật!" : "Đã tắt chế độ thử, trở về tự động");
 }
 
+function syncLandPreviewButtons() {
+  const btn = document.getElementById("btnTestLandDevice");
+  if (btn) {
+    btn.textContent = deviceLandTestOn ? "⏹ Dừng thử" : "▶ Thử ngay";
+    btn.classList.toggle("danger-btn", deviceLandTestOn);
+    btn.classList.toggle("accent-btn", !deviceLandTestOn);
+  }
+  const btn2 = document.getElementById("btnPfLandPreviewDev");
+  if (btn2) {
+    btn2.textContent = deviceLandTestOn ? "⏹ Dừng" : "▶ Thử máy";
+    btn2.classList.toggle("active", deviceLandTestOn);
+  }
+  const sub = document.getElementById("landTestSub");
+  if (sub) {
+    sub.textContent = deviceLandTestOn
+      ? "Đang ép hiển thị bố cục Máy ngang trực tiếp trên thanh trạng thái thật!"
+      : "Bật tạm chế độ Máy ngang trên thanh trạng thái thật để tinh chỉnh ngay cả khi đang cầm dọc";
+  }
+}
+
+async function toggleDeviceLandscapePreview() {
+  deviceLandTestOn = !deviceLandTestOn;
+  if (deviceLandTestOn && deviceIslandTestOn) {
+    deviceIslandTestOn = false;
+    const b1 = document.getElementById("btnTestIslandDevice");
+    if (b1) { b1.textContent = "▶ Thử ngay"; b1.classList.remove("danger-btn"); b1.classList.add("accent-btn"); }
+    const b2 = document.getElementById("btnPf3PreviewDev");
+    if (b2) { b2.textContent = "▶ Thử máy"; b2.classList.remove("active"); }
+  }
+  if (deviceLandTestOn && cfg.landscape && cfg.landscape.mode !== "custom") {
+    cfg.landscape.mode = "custom";
+    renderAll();
+    await saveAndApply(true, false, false);
+  }
+  syncLandPreviewButtons();
+  await ksuExec(`am broadcast -a com.hyperstatusbar.PREVIEW_LANDSCAPE --ez enabled ${deviceLandTestOn} >/dev/null 2>&1`);
+  showToast(deviceLandTestOn ? "Đã bật xem thử giao diện Máy ngang trên máy thật!" : "Đã tắt xem thử Máy ngang");
+}
+
 function renderAll() {
   ensureProfile3();
+  ensureLandscapeProfile();
   document.getElementById("masterEnabled").checked = !!cfg.enabled;
   document.querySelectorAll("[data-path]").forEach((el) => {
     const v = getPath(cfg, effectivePath(el.dataset.path));
@@ -1895,6 +2109,9 @@ function navigate(pageId) {
   if (pageId === "resize" && editingProfile === "3row") {
     pageId = "island";
     showToast("Đang mở kích thước, lề & bố cục riêng của 3 dòng");
+  } else if (pageId === "resize" && editingProfile === "landscape") {
+    pageId = "landscape";
+    showToast("Đang mở kích thước, lề & bố cục riêng của Máy ngang");
   }
   currentPageId = pageId;
   document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
@@ -1906,12 +2123,15 @@ function navigate(pageId) {
   if (pageId === "weather") pollSyncedWeather();
   if (pageId === "presets") loadPersonalPresetsInfo();
   if (pageId === "island" && !pvIslandOn) setPvIslandState(true);
+  if (pageId === "landscape" && editingProfile !== "landscape") setEditingProfile("landscape", true);
 }
 
 // ==================== BỘ CHỌN MÀU ARGB ====================
 function openColorPicker(path, title) {
   activeColorPath = effectivePath(path);
-  const tag = (editingProfile === "3row" && isProfile3Path(path)) ? " (3 dòng)" : "";
+  const tag = isProfile3Path(path)
+    ? (editingProfile === "3row" ? " (3 dòng)" : (editingProfile === "landscape" ? " (Máy ngang)" : ""))
+    : "";
   document.getElementById("colorModalTitle").textContent = (title || "Chọn màu") + tag;
   const { a, r, g, b } = parseArgb(getPath(cfg, activeColorPath) || "#00000000");
   setCpSliders(a, r, g, b);
@@ -2129,12 +2349,77 @@ function bindAll() {
 
   document.getElementById("pfTab2")?.addEventListener("click", () => setEditingProfile("2row"));
   document.getElementById("pfTab3")?.addEventListener("click", () => setEditingProfile("3row"));
+  document.getElementById("pfTabLand")?.addEventListener("click", () => setEditingProfile("landscape"));
   document.getElementById("btnPf3PreviewDev")?.addEventListener("click", () => toggleDeviceIslandPreview());
   document.getElementById("btnPf3Copy2")?.addEventListener("click", () => {
     copy2RowTo3Row();
     renderAll();
     scheduleLiveSync(true, false, 0);
     showToast("Đã sao chép toàn bộ cài đặt 2 dòng sang hồ sơ 3 dòng!");
+  });
+  document.getElementById("btnPfLandPreviewDev")?.addEventListener("click", () => toggleDeviceLandscapePreview());
+  document.getElementById("btnTestLandDevice")?.addEventListener("click", () => toggleDeviceLandscapePreview());
+  document.getElementById("btnPfLandCopy2")?.addEventListener("click", () => {
+    copy2RowToLandscape();
+    renderAll();
+    scheduleLiveSync(true, false, 0);
+    showToast("Đã sao chép kiểu chữ & màu màn dọc sang Máy ngang!");
+  });
+  document.getElementById("btnCopy2ToLand")?.addEventListener("click", () => {
+    copy2RowToLandscape();
+    renderAll();
+    scheduleLiveSync(true, false, 0);
+    showToast("Đã sao chép kiểu chữ & màu màn dọc sang Máy ngang!");
+  });
+  document.getElementById("btnResetLandProfile")?.addEventListener("click", () => {
+    resetLandscapeProfile();
+    renderAll();
+    scheduleLiveSync(true, false, 0);
+    showToast("Đã khôi phục hồ sơ Máy ngang về mặc định!");
+  });
+  document.getElementById("btnOpenLandBoard")?.addEventListener("click", () => {
+    setEditingProfile("landscape", true);
+    navigate("home");
+    showToast("Hãy kéo thả các ô ngay trên bảng bố cục Máy ngang!");
+  });
+  document.getElementById("btnLandPreset1Row")?.addEventListener("click", () => {
+    ensureLandscapeProfile();
+    cfg.landscape.mode = "custom";
+    cfg.landscape.dualRow = false;
+    cfg.landscape.layout = {
+      topLeft: ["clock", "notifications", "sys_info"],
+      bottomLeft: [],
+      topRight: ["temp_info", "power_info", "netspeed", "wifi", "mobile", "battery"],
+      bottomRight: [],
+      center: []
+    };
+    renderAll();
+    scheduleLiveSync(true, false, 0);
+    showToast("Đã áp dụng bố cục Máy ngang 1 hàng Gaming gọn!");
+  });
+  document.getElementById("btnLandPreset2Row")?.addEventListener("click", () => {
+    ensureLandscapeProfile();
+    cfg.landscape.mode = "custom";
+    cfg.landscape.dualRow = true;
+    cfg.landscape.layout = {
+      topLeft: ["clock", "date"],
+      bottomLeft: ["notifications", "sys_info"],
+      topRight: ["status_icons", "wifi", "mobile", "battery"],
+      bottomRight: ["temp_info", "power_info", "netspeed"],
+      center: []
+    };
+    renderAll();
+    scheduleLiveSync(true, false, 0);
+    showToast("Đã áp dụng bố cục Máy ngang 2 hàng đầy đủ thông số!");
+  });
+  document.getElementById("btnLandPresetFromPort")?.addEventListener("click", () => {
+    ensureLandscapeProfile();
+    cfg.landscape.mode = "custom";
+    cfg.landscape.dualRow = !!cfg.dualRow.enabled;
+    cfg.landscape.layout = structuredClone(cfg.layout);
+    renderAll();
+    scheduleLiveSync(true, false, 0);
+    showToast("Đã sao chép bố cục từ màn hình dọc sang Máy ngang!");
   });
   document.getElementById("btnCopy2To3")?.addEventListener("click", () => {
     copy2RowTo3Row();
@@ -2249,6 +2534,10 @@ function bindAll() {
       const demoClock = (p === "clock.digitsAnim");
       const refreshWeather = (p === "weather.source" || p === "weather.autoSync" || p === "weather.city");
       if (p === "weather.unit") renderWeatherLiveCard();
+      if (p === "landscape.dualRow") renderBoard();
+      if (p === "landscape.mode") {
+        cfg.dualRow.landscapeMode = val;
+      }
       if (p === "system.hideGesturePill" && val === true) {
         // Đảm bảo không bật "Ẩn chỉ báo" gốc của HyperOS để giữ nguyên 100% cảm ứng ấn giữ tìm kiếm!
         ksuExec("settings put global hide_gesture_line 0 >/dev/null 2>&1");
@@ -2460,10 +2749,14 @@ async function loadConfig() {
           color: parsed.deviceInfo.color || "#00000000"
         };
       }
+      if (!parsed.landscape && parsed.dualRow && parsed.dualRow.landscapeMode) {
+        parsed.landscape = { mode: parsed.dualRow.landscapeMode };
+      }
       cfg = deepMerge(structuredClone(DEFAULT_CONFIG), parsed);
     } catch (_) {}
   }
   ensureProfile3();
+  ensureLandscapeProfile();
   await syncHyperOsCoordsIntoConfig();
   renderAll();
   pollRealDeviceStats();
@@ -2532,6 +2825,7 @@ function applyBuiltInPreset(id) {
   next.weather.lon = cfg.weather.lon || 0;
   cfg = next;
   copy2RowTo3Row();
+  copy2RowToLandscape();
   renderAll();
   scheduleLiveSync(false, false, 0);
   const names = { hyper_pro: "HyperOS Pro", ios_clean: "iOS Tối giản", gaming_pro: "Gaming Telemetry", neon_cyber: "Neon Cyber Gradient", minimal_1row: "Siêu gọn 1 hàng" };
@@ -2580,6 +2874,7 @@ async function loadPersonalSlot(n) {
   }
   cfg = deepMerge(structuredClone(DEFAULT_CONFIG), item.config);
   ensureProfile3();
+  ensureLandscapeProfile();
   renderAll();
   await saveAndApply(true, false, false);
   showToast(`Đã nạp Ô cá nhân #${n} thành công!`);
@@ -2601,9 +2896,10 @@ async function importBackupFile() {
     const parsed = JSON.parse(res.stdout.trim());
     cfg = deepMerge(structuredClone(DEFAULT_CONFIG), parsed);
     ensureProfile3();
+    ensureLandscapeProfile();
     renderAll();
     await saveAndApply(true, false, false);
-    showToast("Đã khôi phục toàn bộ cấu hình 2 dòng + 3 dòng!");
+    showToast("Đã khôi phục toàn bộ cấu hình 2 dòng + 3 dòng + Máy ngang!");
   } catch (_) {
     showToast("File sao lưu bị lỗi định dạng JSON!");
   }

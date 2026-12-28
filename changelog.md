@@ -1,5 +1,22 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v3.3.0 (2026-12-29)
+### Sửa triệt để ẩn icon thông báo khi hiện Đảo, Hiệu ứng lướt mượt FLIP (2↔1 / 2↔3) & Hồ sơ Máy ngang độc lập!
+- **Sửa triệt để lỗi icon thông báo thỉnh thoảng bị ẩn khi hiện Dynamic Island**:
+  - Chuyển toàn bộ hiển thị icon thông báo sang bộ gương độc lập **`filteredNotifIconsBox`** (tương tự `filteredStatusIconsBox`), để nguyên `notification_icon_area` gốc không bị xáo trộn layout.
+  - Miễn nhiễm 100% trước hiệu ứng Folme `alpha=0 / scale=0`, `NotificationContainerIslandMonitor` (`visibleState=HIDDEN`), `HeadsUpAppearanceController` làm mờ và lỗi cắt hẹp khi chuyển 3 dòng — icon thông báo luôn hiện đủ màu, sắc nét kể cả lúc Đảo linh động xuất hiện hay đổi trạng thái!
+  - Tắt *"Chống hệ thống tự ẩn icon khi hiện Đảo"* vẫn tự ẩn đúng chuẩn HyperOS gốc.
+- **Hiệu ứng chuyển cảnh vật lý FLIP mượt mà cho `2 ↔ 1`, `2 → 3` và `3 → 2`**:
+  - Chụp chính xác toạ độ thực & tỉ lệ hiển thị của từng widget trước và sau khi chuyển đổi, rồi cho từng cụm (Đồng hồ, Ngày, Thông báo, Sóng, Wi-Fi, Pin, Nhiệt độ, Tốc độ mạng...) **lướt mượt đúng quỹ đạo bằng đường cong spring cubic-bezier (`PathInterpolator`)** kèm độ trễ từng hàng mềm mại (`0ms` nháy khung hình).
+  - Áp dụng cho cả thu gọn `2 ↔ 1 hàng` khi có/hết thông báo, mở/đóng Đảo `2 ↔ 3 hàng`, co giãn độ rộng Đảo nhỏ ↔ Đảo lớn và thu gọn hàng trống ngay trong chế độ 3 dòng!
+  - Thêm thanh trượt **`Thời lượng hiệu ứng chuyển cảnh (180–540ms)`** (`dualRow.animDuration`, mặc định `320ms`).
+- **Chế độ Màn hình ngang (Landscape) tuỳ chỉnh riêng 100% độc lập**:
+  - Thêm tab **`📱 Ngang`** ngay trên thanh chuyển đổi hồ sơ cố định (`⊞ 2 dòng` ↔ `🏝 3 dòng` ↔ `📱 Ngang`) cùng khung **Xem trước 1:1 chế độ ngang** (có mô phỏng nốt ruồi cạnh trái).
+  - Tuỳ chỉnh riêng hoàn toàn: **bố cục kéo thả 1 hàng / 2 hàng**, **màu sắc, cỡ chữ, kiểu icon từng widget** (`landscape.profile`), chiều cao thanh, thu phóng %, lề từng hàng, tự thu gọn khi trống, **tự đọc `DisplayCutout` né cụm camera cạnh trái/phải khi xoay 90° ↔ 270°**, hoặc chọn quay về thanh HyperOS gốc khi xoay ngang.
+  - Hỗ trợ nút **`▶ Thử máy`** (`PREVIEW_LANDSCAPE`) để xem trực tiếp giao diện máy ngang trên thanh trạng thái thật mà không cần xoay máy, kèm **`📋 Dọc→Ngang`** và 3 bộ bố cục ngang dựng sẵn.
+
+---
+
 ## v3.2.0 (2026-12-28)
 ### Ẩn thanh cử chỉ đáy màn hình + Gỡ khoảng trống tràn viền 0px nhưng vẫn giữ 100% tính năng ấn giữ!
 - **Thêm tính năng hệ thống `Ẩn thanh cử chỉ (Vẫn dùng được ấn giữ)` (`system.hideGesturePill`)** trong mục *Tuỳ chọn hệ thống khác*:

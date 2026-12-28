@@ -35,13 +35,14 @@ public class Config {
     public boolean showCenterWhenIsland = true;
     public boolean showOnLockscreen = true;
     public String controlCenterBarMode = "smart"; // smart, hide_all, hide_fake, off
-    public String landscapeMode = "auto_single"; // auto_single, no_cam_gap, keep
+    public String landscapeMode = "auto_single"; // custom, auto_single, no_cam_gap, keep, stock
     public boolean autoCollapseLeft = true;
     public boolean autoCollapseRight = false;
     public String autoCollapseMode = "auto"; // auto, notif_only
     public int collapsedScale = 110; // 100..135 (%)
     public int collapsedMargin = -1; // -1 = auto (follow row1 margin), 0..60
     public boolean autoCollapseAnim = true;
+    public int animDuration = 320; // 160..600 ms smooth FLIP animation duration (2<->1, 2<->3)
 
     // 4-quadrant + center layout
     public List<String> topLeft = new ArrayList<>(Arrays.asList("clock", "date"));
@@ -327,6 +328,36 @@ public class Config {
     // Completely independent resolved Config for 3-row mode (merged from root + island.profile3)
     public Config threeRowConfig = null;
 
+    // Independent Landscape Mode (Chế độ màn hình ngang riêng biệt)
+    public boolean landscapeDualRow = false;
+    public boolean landscapeIndependentConfig = true;
+    public boolean landscapeCutoutAvoid = true;
+    public boolean landscapeAllowIsland3Row = false;
+    public int landscapeHeightPx = 0; // 0 = native landscape height
+    public int landscapeScale = 100;  // 65..125 (%)
+    public int landscapeMarginTop = 0;
+    public int landscapeMarginBottom = 0;
+    public int landscapeMarginHoriz = 10;
+    public int landscapeRow1MarginLeft = 8;
+    public int landscapeRow1MarginRight = 8;
+    public int landscapeRow2MarginLeft = 6;
+    public int landscapeRow2MarginRight = 6;
+    public int landscapeRow1OffsetY = 0;
+    public int landscapeRow2OffsetY = 0;
+    public int landscapeRowGap = 0;
+    public int landscapeSlotGap = 3;
+    public int landscapeLeftRatio = 50;
+    public boolean landscapeAutoCollapseLeft = true;
+    public boolean landscapeAutoCollapseRight = false;
+    public List<String> landscapeTopLeft = new ArrayList<>(Arrays.asList("clock", "date", "notifications"));
+    public List<String> landscapeBottomLeft = new ArrayList<>();
+    public List<String> landscapeTopRight = new ArrayList<>(Arrays.asList("status_icons", "netspeed", "wifi", "mobile", "battery"));
+    public List<String> landscapeBottomRight = new ArrayList<>();
+    public List<String> landscapeCenter = new ArrayList<>();
+
+    // Completely independent resolved Config for Landscape mode (merged from root + landscape.profile)
+    public Config landscapeConfig = null;
+
     private static final String[] PROFILE3_SECTIONS = {
         "signal", "battery", "clock", "date", "netspeed", "weather",
         "tempInfo", "powerInfo", "sysInfo", "customText", "style",
@@ -337,6 +368,7 @@ public class Config {
         if (jsonStr == null || jsonStr.trim().isEmpty()) {
             Config def = new Config();
             def.threeRowConfig = def;
+            def.landscapeConfig = def;
             return def;
         }
         try {
@@ -344,14 +376,16 @@ public class Config {
         } catch (Throwable ignored) {
             Config def = new Config();
             def.threeRowConfig = def;
+            def.landscapeConfig = def;
             return def;
         }
     }
 
-    private static Config fromJsonObject(JSONObject root, boolean parseProfile3) {
+    private static Config fromJsonObject(JSONObject root, boolean parseSubProfiles) {
         Config c = new Config();
         if (root == null) {
             c.threeRowConfig = c;
+            c.landscapeConfig = c;
             return c;
         }
         try {
@@ -393,6 +427,7 @@ public class Config {
                 c.collapsedScale = clamp(dr.optInt("collapsedScale", c.collapsedScale), 100, 135);
                 c.collapsedMargin = clamp(dr.optInt("collapsedMargin", c.collapsedMargin), -1, 60);
                 c.autoCollapseAnim = dr.optBoolean("autoCollapseAnim", c.autoCollapseAnim);
+                c.animDuration = clamp(dr.optInt("animDuration", c.animDuration), 160, 600);
             }
 
             JSONObject ly = root.optJSONObject("layout");
@@ -720,7 +755,7 @@ public class Config {
                     c.islandRow2Right = readStringList(l3.optJSONArray("row2Right"), c.islandRow2Right);
                     c.islandRow3Right = readStringList(l3.optJSONArray("row3Right"), c.islandRow3Right);
                 }
-                if (parseProfile3) {
+                if (parseSubProfiles) {
                     JSONObject p3 = isl.optJSONObject("profile3");
                     if (p3 != null) {
                         JSONObject merged = new JSONObject();
@@ -739,10 +774,65 @@ public class Config {
                     }
                 }
             }
+
+            JSONObject land = root.optJSONObject("landscape");
+            if (land != null) {
+                if (land.has("mode")) {
+                    c.landscapeMode = land.optString("mode", c.landscapeMode);
+                }
+                c.landscapeDualRow = land.optBoolean("dualRow", c.landscapeDualRow);
+                c.landscapeIndependentConfig = land.optBoolean("independentConfig", c.landscapeIndependentConfig);
+                c.landscapeCutoutAvoid = land.optBoolean("cutoutAvoid", c.landscapeCutoutAvoid);
+                c.landscapeAllowIsland3Row = land.optBoolean("allowIsland3Row", c.landscapeAllowIsland3Row);
+                c.landscapeHeightPx = clamp(land.optInt("heightPx", c.landscapeHeightPx), 0, 160);
+                c.landscapeScale = clamp(land.optInt("scale", c.landscapeScale), 65, 125);
+                c.landscapeMarginTop = clamp(land.optInt("marginTop", c.landscapeMarginTop), 0, 30);
+                c.landscapeMarginBottom = clamp(land.optInt("marginBottom", c.landscapeMarginBottom), 0, 30);
+                c.landscapeMarginHoriz = clamp(land.optInt("marginHoriz", c.landscapeMarginHoriz), 0, 60);
+                c.landscapeRow1MarginLeft = clamp(land.optInt("row1MarginLeft", c.landscapeRow1MarginLeft), 0, 80);
+                c.landscapeRow1MarginRight = clamp(land.optInt("row1MarginRight", c.landscapeRow1MarginRight), 0, 80);
+                c.landscapeRow2MarginLeft = clamp(land.optInt("row2MarginLeft", c.landscapeRow2MarginLeft), 0, 80);
+                c.landscapeRow2MarginRight = clamp(land.optInt("row2MarginRight", c.landscapeRow2MarginRight), 0, 80);
+                c.landscapeRow1OffsetY = clamp(land.optInt("row1OffsetY", c.landscapeRow1OffsetY), -24, 24);
+                c.landscapeRow2OffsetY = clamp(land.optInt("row2OffsetY", c.landscapeRow2OffsetY), -24, 24);
+                c.landscapeRowGap = clamp(land.optInt("rowGap", c.landscapeRowGap), -24, 32);
+                c.landscapeSlotGap = clamp(land.optInt("slotGap", c.landscapeSlotGap), 0, 16);
+                c.landscapeLeftRatio = clamp(land.optInt("leftRatio", c.landscapeLeftRatio), 25, 75);
+                c.landscapeAutoCollapseLeft = land.optBoolean("autoCollapseLeft", c.landscapeAutoCollapseLeft);
+                c.landscapeAutoCollapseRight = land.optBoolean("autoCollapseRight", c.landscapeAutoCollapseRight);
+                JSONObject lLy = land.optJSONObject("layout");
+                if (lLy != null) {
+                    c.landscapeTopLeft = readStringList(lLy.optJSONArray("topLeft"), c.landscapeTopLeft);
+                    c.landscapeBottomLeft = readStringList(lLy.optJSONArray("bottomLeft"), c.landscapeBottomLeft);
+                    c.landscapeTopRight = readStringList(lLy.optJSONArray("topRight"), c.landscapeTopRight);
+                    c.landscapeBottomRight = readStringList(lLy.optJSONArray("bottomRight"), c.landscapeBottomRight);
+                    c.landscapeCenter = readStringList(lLy.optJSONArray("center"), c.landscapeCenter);
+                }
+                if (parseSubProfiles) {
+                    JSONObject lp = land.optJSONObject("profile");
+                    if (lp != null) {
+                        JSONObject merged = new JSONObject();
+                        merged.put("enabled", root.optBoolean("enabled", true));
+                        if (root.has("dualRow")) merged.put("dualRow", root.optJSONObject("dualRow"));
+                        if (root.has("layout")) merged.put("layout", root.optJSONObject("layout"));
+                        if (root.has("island")) merged.put("island", root.optJSONObject("island"));
+                        merged.put("landscape", land);
+                        for (String sec : PROFILE3_SECTIONS) {
+                            JSONObject baseSec = root.optJSONObject(sec);
+                            JSONObject overSec = lp.optJSONObject(sec);
+                            if (baseSec != null || overSec != null) {
+                                merged.put(sec, mergeSection(baseSec, overSec));
+                            }
+                        }
+                        c.landscapeConfig = fromJsonObject(merged, false);
+                    }
+                }
+            }
         } catch (Throwable ignored) {
         }
-        if (parseProfile3 && c.threeRowConfig == null) {
-            c.threeRowConfig = c;
+        if (parseSubProfiles) {
+            if (c.threeRowConfig == null) c.threeRowConfig = c;
+            if (c.landscapeConfig == null) c.landscapeConfig = c;
         }
         return c;
     }

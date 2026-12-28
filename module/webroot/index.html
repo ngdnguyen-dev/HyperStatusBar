@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
-  <link rel="stylesheet" href="style.css?v=320" />
+  <link rel="stylesheet" href="style.css?v=330" />
 </head>
 <body>
   <!-- Thanh tiêu đề cố định -->
@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">3.2.0</span>
+        <span class="ver-pill">3.3.0</span>
       </div>
     </div>
     <div class="top-actions">
@@ -39,16 +39,23 @@
       <div id="pvBatBar" class="pv-bat-bar"></div>
       <div id="pvContent" class="pv-content"></div>
     </div>
-    <!-- Bộ chuyển đổi hồ sơ chỉnh sửa độc lập: 2 Dòng ↔ 3 Dòng -->
+    <!-- Bộ chuyển đổi hồ sơ chỉnh sửa độc lập: 2 Dòng ↔ 3 Dòng ↔ Máy ngang -->
     <div class="profile-switcher" id="profileSwitcher">
-      <button class="pf-tab active" data-profile="2row" id="pfTab2">⊞ Chỉnh 2 dòng</button>
-      <button class="pf-tab pf3" data-profile="3row" id="pfTab3">🏝 Chỉnh 3 dòng (Độc lập)</button>
+      <button class="pf-tab active" data-profile="2row" id="pfTab2">⊞ 2 dòng</button>
+      <button class="pf-tab pf3" data-profile="3row" id="pfTab3">🏝 3 dòng</button>
+      <button class="pf-tab pfl" data-profile="landscape" id="pfTabLand">📱 Ngang</button>
     </div>
     <div class="pf3-strip hidden" id="pf3Strip">
       <span class="pf3-dot">●</span>
       <span class="pf3-label">Đang chỉnh <b>Hồ sơ 3 dòng riêng</b> — không ảnh hưởng 2 dòng</span>
       <button class="pf3-btn" id="btnPf3PreviewDev" title="Ép hiện 3 dòng trực tiếp trên thanh trạng thái thật để vừa chỉnh vừa xem">▶ Thử máy</button>
       <button class="pf3-btn" id="btnPf3Copy2" title="Sao chép toàn bộ cài đặt hiện tại từ 2 dòng sang 3 dòng">📋 2→3</button>
+    </div>
+    <div class="pfl-strip hidden" id="pfLandStrip">
+      <span class="pfl-dot">●</span>
+      <span class="pfl-label">Đang chỉnh <b>Hồ sơ Máy ngang riêng</b> — không ảnh hưởng màn dọc</span>
+      <button class="pfl-btn" id="btnPfLandPreviewDev" title="Ép xem thử giao diện Máy ngang ngay trên thanh trạng thái thật">▶ Thử máy</button>
+      <button class="pfl-btn" id="btnPfLandCopy2" title="Sao chép toàn bộ kiểu chữ &amp; màu từ màn dọc sang máy ngang">📋 Dọc→Ngang</button>
     </div>
   </section>
 
@@ -67,11 +74,12 @@
         </label>
       </div>
 
-      <!-- Bảng kéo thả 4 góc + Giữa + Khay ẩn (2 dòng) / 6 ô (3 dòng) -->
+      <!-- Bảng kéo thả 4 góc + Giữa + Khay ẩn (2 dòng / Máy ngang) / 6 ô (3 dòng) -->
       <div class="board-card" id="homeBoard2Card">
         <div class="board-headers">
-          <span>Bên trái</span>
-          <span>Bên phải</span>
+          <span id="boardHeadLeft">Bên trái</span>
+          <span id="boardHeadMid" class="board-land-tag hidden">📱 MÁY NGANG</span>
+          <span id="boardHeadRight">Bên phải</span>
         </div>
         <div class="board-grid" id="dragBoard">
           <div class="board-row">
@@ -79,8 +87,8 @@
             <div class="v-divider"></div>
             <div class="drop-zone right-zone" data-zone="topRight" id="zone_topRight"></div>
           </div>
-          <div class="h-divider"></div>
-          <div class="board-row">
+          <div class="h-divider" id="boardRow2Div"></div>
+          <div class="board-row" id="boardRow2Wrap">
             <div class="drop-zone left-zone" data-zone="bottomLeft" id="zone_bottomLeft"></div>
             <div class="v-divider"></div>
             <div class="drop-zone right-zone" data-zone="bottomRight" id="zone_bottomRight"></div>
@@ -174,6 +182,11 @@
         <button class="menu-row" data-nav="island">
           <div class="item-icon">🏝</div>
           <div class="item-text"><b>Đảo linh động &amp; Bố cục 3 dòng</b><small>Tự thu 3 dòng khi hiện Đảo, kéo thả 6 ô riêng, độ rộng né Đảo, tỉ lệ &amp; lề từng hàng</small></div>
+          <span class="chev">›</span>
+        </button>
+        <button class="menu-row" data-nav="landscape">
+          <div class="item-icon">📱</div>
+          <div class="item-text"><b>Chế độ màn hình ngang (Landscape)</b><small>Tuỳ chỉnh bố cục, 1/2 hàng, màu sắc, cỡ chữ, né camera 90°/270° riêng khi xoay ngang</small></div>
           <span class="chev">›</span>
         </button>
         <button class="menu-row" data-nav="battery">
@@ -323,10 +336,14 @@
         <div class="row-item">
           <div class="item-icon sm">✨</div>
           <div class="item-text">
-            <b>Hiệu ứng trượt mượt 1 ↔ 2 hàng</b>
-            <small>Chuyển cảnh mượt 220ms khi thông báo xuất hiện hoặc biến mất</small>
+            <b>Hiệu ứng trượt mượt FLIP (1 ↔ 2 hàng)</b>
+            <small>Mỗi icon lướt đúng toạ độ mượt mà bằng đường cong vật lý khi thông báo đến / đi</small>
           </div>
           <label class="switch"><input type="checkbox" data-path="dualRow.autoCollapseAnim" /><span class="slider"></span></label>
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⏱</div><span>Thời lượng hiệu ứng chuyển cảnh (2↔1 / 2↔3, ms)</span><b class="val" data-val="dualRow.animDuration">320</b></div>
+          <input type="range" min="180" max="540" step="20" data-path="dualRow.animDuration" />
         </div>
       </div>
 
@@ -390,13 +407,15 @@
         <div class="row-item">
           <div class="item-icon sm">📱</div>
           <div class="item-text">
-            <b>Tối ưu khi xoay ngang màn hình</b>
-            <small>Tự bỏ khoảng trống camera giữa màn hình khi xem phim / chơi game xoay ngang</small>
+            <b>Chế độ khi xoay ngang màn hình</b>
+            <small>Chọn "Tuỳ chỉnh riêng" để chỉnh độc lập bố cục, màu, cỡ chữ trong mục Chế độ màn hình ngang</small>
           </div>
-          <select data-path="dualRow.landscapeMode">
+          <select data-path="landscape.mode">
+            <option value="custom">Tuỳ chỉnh riêng độc lập (Khuyên dùng)</option>
             <option value="auto_single">Tự gộp 1 hàng &amp; bỏ khoảng camera</option>
-            <option value="no_cam_gap">Giữ 2 hàng, bỏ khoảng camera giữa</option>
+            <option value="no_cam_gap">Giữ 2 hàng dọc, bỏ khoảng camera</option>
             <option value="keep">Giữ nguyên như màn hình dọc</option>
+            <option value="stock">Hiện thanh HyperOS gốc khi xoay ngang</option>
           </select>
         </div>
       </div>
@@ -510,10 +529,14 @@
         <div class="row-item">
           <div class="item-icon sm">✨</div>
           <div class="item-text">
-            <b>Hiệu ứng chuyển cảnh mượt 2 ↔ 3 dòng</b>
-            <small>Chuyển đổi nhẹ nhàng 200ms khi Đảo linh động xuất hiện hoặc biến mất</small>
+            <b>Hiệu ứng lướt mượt FLIP (2 ↔ 3 dòng)</b>
+            <small>Từng cụm đồng hồ, sóng, pin, thông báo lướt đúng toạ độ giữa 2 dòng và 3 dòng quanh Đảo linh động</small>
           </div>
           <label class="switch"><input type="checkbox" data-path="island.animEnabled" /><span class="slider"></span></label>
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⏱</div><span>Thời lượng hiệu ứng chuyển cảnh (2↔3 / 2↔1, ms)</span><b class="val" data-val="dualRow.animDuration">320</b></div>
+          <input type="range" min="180" max="540" step="20" data-path="dualRow.animDuration" />
         </div>
         <div class="row-item">
           <div class="item-icon sm">▯</div>
@@ -614,6 +637,174 @@
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">1↕</div><span>Dịch chuyển lên / xuống riêng — Hàng 1</span><b class="val" data-val="island.row1OffsetY">0</b></div><input type="range" min="-16" max="16" step="1" data-path="island.row1OffsetY" /></div>
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">2↕</div><span>Dịch chuyển lên / xuống riêng — Hàng 2</span><b class="val" data-val="island.row2OffsetY">0</b></div><input type="range" min="-16" max="16" step="1" data-path="island.row2OffsetY" /></div>
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">3↕</div><span>Dịch chuyển lên / xuống riêng — Hàng 3</span><b class="val" data-val="island.row3OffsetY">0</b></div><input type="range" min="-16" max="16" step="1" data-path="island.row3OffsetY" /></div>
+      </div>
+    </div>
+
+    <!-- ==================== CHẾ ĐỘ MÀN HÌNH NGANG (LANDSCAPE) ==================== -->
+    <div id="page-landscape" class="page">
+      <div class="sub-banner">
+        <div class="item-icon">📱</div>
+        <div class="banner-info">
+          <div class="banner-title">Chế độ màn hình ngang (Landscape)</div>
+          <div class="banner-sub">Chỉnh riêng 100% bố cục 1/2 hàng, màu, cỡ chữ, chiều cao &amp; né camera khi xoay ngang chơi game / xem phim!</div>
+        </div>
+      </div>
+
+      <!-- Thẻ xem thử trực tiếp trên máy thật -->
+      <div class="land-test-card">
+        <div class="it-info">
+          <b>Thử giao diện Máy ngang trên máy thật</b>
+          <small id="landTestSub">Bật tạm chế độ Máy ngang trên thanh trạng thái thật để tinh chỉnh ngay cả khi đang cầm dọc</small>
+        </div>
+        <button class="pill-btn accent-btn" id="btnTestLandDevice">▶ Thử ngay</button>
+      </div>
+
+      <div class="group-title">Chế độ xoay ngang &amp; Hồ sơ độc lập</div>
+      <div class="group-card">
+        <div class="row-item">
+          <div class="item-icon sm">📱</div>
+          <div class="item-text">
+            <b>Chế độ hiển thị khi xoay ngang</b>
+            <small>Chọn "Tuỳ chỉnh riêng độc lập" để bật toàn bộ bố cục &amp; màu sắc máy ngang bên dưới</small>
+          </div>
+          <select data-path="landscape.mode">
+            <option value="custom">Tuỳ chỉnh riêng độc lập (Khuyên dùng)</option>
+            <option value="auto_single">Tự gộp 1 hàng (dùng kiểu màn dọc)</option>
+            <option value="no_cam_gap">Giữ 2 hàng dọc, bỏ khoảng camera</option>
+            <option value="keep">Giữ nguyên y hệt màn hình dọc</option>
+            <option value="stock">Hiện thanh HyperOS gốc khi xoay ngang</option>
+          </select>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">⚡</div>
+          <div class="item-text">
+            <b>Tách cấu hình Máy ngang độc lập với màn dọc</b>
+            <small>Bật: chọn tab "📱 Ngang" ngay dưới khung xem trước để chỉnh riêng Đồng hồ, Pin, Sóng, Mạng, Nhiệt độ, Thông báo... chỉ cho màn ngang</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="landscape.independentConfig" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">📋</div>
+          <div class="item-text">
+            <b>Quản lý nhanh hồ sơ Máy ngang</b>
+            <small>Chép nhanh kiểu dáng từ màn dọc sang ngang hoặc khôi phục mặc định</small>
+          </div>
+          <div class="preset-row" style="margin-top:0;">
+            <button class="pill-btn" id="btnCopy2ToLand">📋 Chép từ Dọc</button>
+            <button class="pill-btn danger-btn" id="btnResetLandProfile">↺ Mặc định</button>
+          </div>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">⊞</div>
+          <div class="item-text">
+            <b>Bật chế độ 2 hàng khi xoay ngang</b>
+            <small>Tắt = 1 hàng siêu thoáng gọn cho chơi game / xem phim • Bật = 2 hàng đầy đủ 4 góc riêng</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="landscape.dualRow" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">◎</div>
+          <div class="item-text">
+            <b>Tự động né cụm camera trái / phải (90° ↔ 270°)</b>
+            <small>Đọc chuẩn vùng DisplayCutout khi xoay ngang trái hoặc phải để icon không bao giờ bị nốt ruồi che</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="landscape.cutoutAvoid" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">🏝</div>
+          <div class="item-text">
+            <b>Cho phép chuyển 3 dòng khi có Đảo ở màn ngang</b>
+            <small>Tắt = giữ ổn định bố cục máy ngang ngay cả khi hiện Đảo linh động</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="landscape.allowIsland3Row" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">◧</div>
+          <div class="item-text"><b>Tự thu gọn 1 hàng Bên trái (khi bật 2 hàng ngang)</b></div>
+          <label class="switch"><input type="checkbox" data-path="landscape.autoCollapseLeft" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">◨</div>
+          <div class="item-text"><b>Tự thu gọn 1 hàng Bên phải (khi bật 2 hàng ngang)</b></div>
+          <label class="switch"><input type="checkbox" data-path="landscape.autoCollapseRight" /><span class="slider"></span></label>
+        </div>
+      </div>
+
+      <div class="group-title">Bố cục Máy ngang (Kéo thả ngay tại Trang chính tab 📱 Ngang)</div>
+      <div class="group-card">
+        <div class="row-item">
+          <div class="item-icon sm">🧩</div>
+          <div class="item-text">
+            <b>Mở bảng kéo thả bố cục Máy ngang</b>
+            <small>Chuyển sang tab 📱 Ngang ở Trang chính để kéo thả các ô riêng cho màn hình ngang</small>
+          </div>
+          <button class="pill-btn accent-btn" id="btnOpenLandBoard">Kéo thả ›</button>
+        </div>
+        <div class="preset-row" style="padding:4px 0 6px;">
+          <button class="pill-btn" id="btnLandPreset1Row">🎮 1 hàng Gaming gọn</button>
+          <button class="pill-btn" id="btnLandPreset2Row">⊞ 2 hàng Đủ thông số</button>
+          <button class="pill-btn" id="btnLandPresetFromPort">📋 Lấy bố cục Dọc</button>
+        </div>
+      </div>
+
+      <div class="group-title">Kích thước, Tỉ lệ &amp; Lề riêng cho Máy ngang</div>
+      <div class="group-card">
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↕</div><span>Chiều cao thanh trạng thái ngang (0 = mặc định)</span><b class="val" data-val="landscape.heightPx">0</b></div>
+          <input type="range" min="0" max="150" step="2" data-path="landscape.heightPx" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⤢</div><span>Tỉ lệ thu phóng tổng thể màn ngang (%)</span><b class="val" data-val="landscape.scale">100</b></div>
+          <input type="range" min="65" max="125" step="1" data-path="landscape.scale" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⊤</div><span>Lề trên (màn ngang)</span><b class="val" data-val="landscape.marginTop">0</b></div>
+          <input type="range" min="0" max="24" step="1" data-path="landscape.marginTop" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⊥</div><span>Lề dưới (màn ngang)</span><b class="val" data-val="landscape.marginBottom">0</b></div>
+          <input type="range" min="0" max="24" step="1" data-path="landscape.marginBottom" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↔</div><span>Lề trái / phải chung (màn ngang)</span><b class="val" data-val="landscape.marginHoriz">10</b></div>
+          <input type="range" min="0" max="60" step="1" data-path="landscape.marginHoriz" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">◧</div><span>Tỉ lệ chiều rộng Bên trái / Bên phải (%)</span><b class="val" data-val="landscape.leftRatio">50</b></div>
+          <input type="range" min="25" max="75" step="1" data-path="landscape.leftRatio" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách giữa các cụm biểu tượng (dp)</span><b class="val" data-val="landscape.slotGap">3</b></div>
+          <input type="range" min="0" max="16" step="1" data-path="landscape.slotGap" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">↕</div><span>Khoảng cách giữa Hàng 1 &amp; Hàng 2 (khi 2 hàng)</span><b class="val" data-val="landscape.rowGap">0</b></div>
+          <input type="range" min="-20" max="24" step="1" data-path="landscape.rowGap" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⇤</div><span>Lề trái — Hàng 1 (màn ngang)</span><b class="val" data-val="landscape.row1MarginLeft">8</b></div>
+          <input type="range" min="0" max="80" step="1" data-path="landscape.row1MarginLeft" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⇥</div><span>Lề phải — Hàng 1 (màn ngang)</span><b class="val" data-val="landscape.row1MarginRight">8</b></div>
+          <input type="range" min="0" max="80" step="1" data-path="landscape.row1MarginRight" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⇤</div><span>Lề trái — Hàng 2 (màn ngang)</span><b class="val" data-val="landscape.row2MarginLeft">6</b></div>
+          <input type="range" min="0" max="80" step="1" data-path="landscape.row2MarginLeft" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">⇥</div><span>Lề phải — Hàng 2 (màn ngang)</span><b class="val" data-val="landscape.row2MarginRight">6</b></div>
+          <input type="range" min="0" max="80" step="1" data-path="landscape.row2MarginRight" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">▲</div><span>Dịch chuyển lên / xuống — Hàng 1</span><b class="val" data-val="landscape.row1OffsetY">0</b></div>
+          <input type="range" min="-20" max="20" step="1" data-path="landscape.row1OffsetY" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">▼</div><span>Dịch chuyển lên / xuống — Hàng 2</span><b class="val" data-val="landscape.row2OffsetY">0</b></div>
+          <input type="range" min="-20" max="20" step="1" data-path="landscape.row2OffsetY" />
+        </div>
       </div>
     </div>
 
@@ -1440,6 +1631,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=320"></script>
+  <script src="app.js?v=330"></script>
 </body>
 </html>

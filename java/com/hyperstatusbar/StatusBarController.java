@@ -21,6 +21,8 @@ import android.os.Parcelable;
 import android.os.PowerManager;
 import android.util.Log;
 import android.util.TypedValue;
+import android.view.Display;
+import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -28,6 +30,7 @@ import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -57,6 +60,7 @@ public class StatusBarController {
     public static final String ACTION_RELOAD = "com.hyperstatusbar.RELOAD_CONFIG";
     public static final String ACTION_REFRESH_WEATHER = "com.hyperstatusbar.REFRESH_WEATHER";
     public static final String ACTION_PREVIEW_ISLAND = "com.hyperstatusbar.PREVIEW_ISLAND";
+    public static final String ACTION_PREVIEW_LANDSCAPE = "com.hyperstatusbar.PREVIEW_LANDSCAPE";
     private static final String SHARED_CONFIG_FILE = "/data/local/tmp/hyperstatusbar_config.json";
     private static final String OVERLAY_TAG = "hyperstatusbar_root_overlay";
     private static final String BATBAR_TAG = "hyperstatusbar_battery_bar";
@@ -147,11 +151,18 @@ public class StatusBarController {
     private LinearLayout leftCol, rightCol;
     private LinearLayout topLeftBox, bottomLeftBox, centerBox, topRightBox, bottomRightBox;
     private LinearLayout filteredStatusIconsBox;
+    private LinearLayout filteredNotifIconsBox;
+    private View stockFullscreenNotifArea;
+    private ViewGroup fullscreenNotifContainer;
+    private String lastNotifIconsSignature = "";
     private boolean useColumnDualRow = false;
     private int leftCollapseState = -1;  // 0=both, 1=topOnly, 2=bottomOnly
     private int rightCollapseState = -1; // 0=both, 1=topOnly, 2=bottomOnly
     private boolean notifHierarchyHooked = false;
+    private ViewTreeObserver.OnPreDrawListener pendingFlipListener = null;
     private static final DecelerateInterpolator COLLAPSE_INTERP = new DecelerateInterpolator(1.8f);
+    private static final PathInterpolator FLUID_SPRING = new PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f);
+    private static final PathInterpolator SOFT_EASE = new PathInterpolator(0.25f, 0.90f, 0.30f, 1.0f);
 
     // Dynamic Island live detection & 3-row compact mode
     private View dynamicIslandRoot;
@@ -162,7 +173,11 @@ public class StatusBarController {
     private boolean stockBatteryIslandHooked = false;
     private boolean islandCurrentlyShowing = false;
     private boolean previewIslandForced = false;
+    private boolean previewLandscapeForced = false;
     private boolean currentLayoutIsThreeRow = false;
+    private boolean currentLayoutIsLandscapeCustom = false;
+    private boolean currentLayoutIsLandscapeStock = false;
+    private int lastDisplayRotation = -1;
     private int detectedIslandLeftPx = -1;
     private int detectedIslandRightPx = -1;
     private int lastAppliedIslandLeftPx = -1;
@@ -198,10 +213,12 @@ public class StatusBarController {
     private final Runnable islandIconsPostSyncTask = new Runnable() {
         @Override
         public void run() {
-            if (!screenOn || !cfg.enabled) return;
+            if (!screenOn || !cfg.enabled || isLandscapeStockMode()) return;
             lastStatusIconsSignature = "";
+            lastNotifIconsSignature = "";
             syncNotifIslandBehavior();
             syncBatteryIslandVisibility();
+            syncFilteredNotifIcons();
             syncFilteredStatusIcons();
             syncAutoCollapse(true);
             invalidateKeyguardMirror();
@@ -262,22 +279,26 @@ public class StatusBarController {
                         }
                     }
 
-                    enforceZeroHostEdgePadding();
-                    enforceStockContentsHidden();
-                    syncKeyguardVisibility();
-                    syncAdaptiveTint();
-                    checkDynamicIslandState(true);
-                    syncBatteryIslandVisibility();
-                    if (stockBatteryMirrorView != null && "default".equals(activeCfg().batteryIconStyle)) {
-                        syncStockBatterySource();
-                        if (stockBatteryMirrorView.refreshIfChanged()) {
-                            invalidateKeyguardMirror();
+                    if (isLandscapeStockMode()) {
+                        enforceLandscapeStockBarVisible();
+                    } else {
+                        enforceZeroHostEdgePadding();
+                        enforceStockContentsHidden();
+                        syncKeyguardVisibility();
+                        syncAdaptiveTint();
+                        checkDynamicIslandState(true);
+                        syncBatteryIslandVisibility();
+                        if (stockBatteryMirrorView != null && "default".equals(activeCfg().batteryIconStyle)) {
+                            syncStockBatterySource();
+                            if (stockBatteryMirrorView.refreshIfChanged()) {
+                                invalidateKeyguardMirror();
+                            }
                         }
+                        syncNotifIslandBehavior();
+                        syncFilteredNotifIcons();
+                        syncFilteredStatusIcons();
+                        syncAutoCollapse(true);
                     }
-                    syncNotifIslandBehavior();
-                    syncFilteredStatusIcons();
-                    styleNotifArea();
-                    syncAutoCollapse(true);
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "Watcher error: " + t.getMessage());
@@ -340,6 +361,9 @@ public class StatusBarController {
             filteredStatusIconsBox = makeRowBox(Gravity.CENTER_VERTICAL);
             filteredStatusIconsBox.setClipChildren(false);
             filteredStatusIconsBox.setClipToPadding(false);
+            filteredNotifIconsBox = makeRowBox(Gravity.CENTER_VERTICAL);
+            filteredNotifIconsBox.setClipChildren(false);
+            filteredNotifIconsBox.setClipToPadding(false);
             signalMonitor = new SignalMonitor(app, mainHandler, bgHandler, (s1, s2, has2, d1, d2, net, dataIdx) -> {
                 dualSignalView.updateSignal(s1, s2, has2, d1, d2, net, dataIdx);
                 invalidateKeyguardMirror();
@@ -364,6 +388,7 @@ public class StatusBarController {
         IntentFilter reloadFilter = new IntentFilter(ACTION_RELOAD);
         reloadFilter.addAction(ACTION_REFRESH_WEATHER);
         reloadFilter.addAction(ACTION_PREVIEW_ISLAND);
+        reloadFilter.addAction(ACTION_PREVIEW_LANDSCAPE);
         BroadcastReceiver reloadReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -375,7 +400,18 @@ public class StatusBarController {
                     boolean force = intent.getBooleanExtra("enabled", !previewIslandForced);
                     mainHandler.post(() -> {
                         previewIslandForced = force;
+                        if (force) previewLandscapeForced = false;
                         Log.i(TAG, "Dynamic Island 3-row preview forced=" + previewIslandForced);
+                        transitionToCurrentLayoutAnimated(cfg.islandAnimEnabled);
+                    });
+                    return;
+                }
+                if (intent != null && ACTION_PREVIEW_LANDSCAPE.equals(intent.getAction())) {
+                    boolean force = intent.getBooleanExtra("enabled", !previewLandscapeForced);
+                    mainHandler.post(() -> {
+                        previewLandscapeForced = force;
+                        if (force) previewIslandForced = false;
+                        Log.i(TAG, "Landscape custom preview forced=" + previewLandscapeForced);
                         applyAll();
                     });
                     return;
@@ -1595,12 +1631,74 @@ public class StatusBarController {
         }
     }
 
-    /** Returns the active widget profile: independent 3-row config when in 3-row mode, otherwise 2-row base config. */
+    /** Returns the active widget profile: independent Landscape -> independent 3-row -> 2-row base config. */
     private Config activeCfg() {
+        if (currentLayoutIsLandscapeCustom && !currentLayoutIsThreeRow
+                && cfg.landscapeIndependentConfig && cfg.landscapeConfig != null) {
+            return cfg.landscapeConfig;
+        }
         if (currentLayoutIsThreeRow && cfg.islandIndependentConfig && cfg.threeRowConfig != null) {
             return cfg.threeRowConfig;
         }
         return cfg;
+    }
+
+    private boolean isLandscapeActive() {
+        return cfg.enabled && (isLandscape || previewLandscapeForced);
+    }
+
+    private boolean isLandscapeStockMode() {
+        return cfg.enabled && isLandscape && !previewLandscapeForced && "stock".equals(cfg.landscapeMode);
+    }
+
+    private boolean isLandscapeCustomActive() {
+        return isLandscapeActive() && "custom".equals(cfg.landscapeMode);
+    }
+
+    private int readCurrentDisplayRotation() {
+        try {
+            if (statusBarRoot != null && statusBarRoot.getDisplay() != null) {
+                return statusBarRoot.getDisplay().getRotation();
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1;
+    }
+
+    private void readLandscapeCutoutInsets(int[] outLR) {
+        outLR[0] = 0;
+        outLR[1] = 0;
+        if (!isLandscape || previewLandscapeForced || !cfg.landscapeCutoutAvoid || statusBarRoot == null) return;
+        try {
+            WindowInsets wi = statusBarRoot.getRootWindowInsets();
+            DisplayCutout dc = wi != null ? wi.getDisplayCutout() : null;
+            if (dc != null) {
+                outLR[0] = Math.max(0, dc.getSafeInsetLeft());
+                outLR[1] = Math.max(0, dc.getSafeInsetRight());
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void enforceLandscapeStockBarVisible() {
+        currentLayoutIsLandscapeStock = true;
+        if (hyperRoot != null && hyperRoot.getVisibility() != View.GONE) hyperRoot.setVisibility(View.GONE);
+        if (weatherAnimView != null && weatherAnimView.getVisibility() != View.GONE) weatherAnimView.setVisibility(View.GONE);
+        if (batteryBarView != null && batteryBarView.getVisibility() != View.GONE) batteryBarView.setVisibility(View.GONE);
+        if (statusBarContents != null) {
+            if (statusBarContents.getVisibility() != View.VISIBLE) statusBarContents.setVisibility(View.VISIBLE);
+            if (statusBarContents.getAlpha() != 1f) statusBarContents.setAlpha(1f);
+        }
+        if (statusBarRoot != null && origRootPad != null) {
+            if (statusBarRoot.getPaddingLeft() != origRootPad[0] || statusBarRoot.getPaddingRight() != origRootPad[2]) {
+                statusBarRoot.setPadding(origRootPad[0], origRootPad[1], origRootPad[2], origRootPad[3]);
+            }
+        }
+        if (statusBarRoot != null && originalStatusBarHeight > 0 && statusBarRoot.getLayoutParams() != null
+                && statusBarRoot.getLayoutParams().height != originalStatusBarHeight) {
+            statusBarRoot.getLayoutParams().height = originalStatusBarHeight;
+            statusBarRoot.setLayoutParams(statusBarRoot.getLayoutParams());
+        }
     }
 
     private void applyActiveProfileToWidgets(Config ac) {
@@ -1635,24 +1733,32 @@ public class StatusBarController {
         if (root == null || statusBarOrientHooked) return;
         statusBarOrientHooked = true;
         isLandscape = detectLandscape();
+        lastDisplayRotation = readCurrentDisplayRotation();
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if ((r - l) != (or - ol) && cfg.enabled) {
-                boolean nowLand = detectLandscape();
-                if (nowLand != isLandscape) {
-                    isLandscape = nowLand;
-                    mainHandler.post(() -> {
-                        if (screenOn && cfg.enabled && statusBarRoot != null) {
-                            applyAll();
-                        }
-                    });
-                }
+            if (!cfg.enabled) return;
+            boolean widthChanged = (r - l) != (or - ol);
+            boolean nowLand = detectLandscape();
+            int nowRot = readCurrentDisplayRotation();
+            if (nowLand != isLandscape || (nowLand && nowRot != lastDisplayRotation && nowRot != -1) || (widthChanged && nowLand)) {
+                isLandscape = nowLand;
+                lastDisplayRotation = nowRot;
+                mainHandler.post(() -> {
+                    if (screenOn && cfg.enabled && statusBarRoot != null) {
+                        applyAll();
+                    }
+                });
             }
         });
     }
 
     private boolean shouldUseThreeRowLayout() {
         if (!cfg.enabled) return false;
-        if (isLandscape && "auto_single".equals(cfg.landscapeMode)) return false;
+        if (isLandscapeStockMode()) return false;
+        if (previewLandscapeForced) return false;
+        if (isLandscape) {
+            if ("auto_single".equals(cfg.landscapeMode)) return false;
+            if ("custom".equals(cfg.landscapeMode) && !cfg.landscapeAllowIsland3Row) return false;
+        }
         if (previewIslandForced) return true;
         String mode = cfg.islandMode != null ? cfg.islandMode : "auto_3row";
         if ("always_3row".equals(mode)) return true;
@@ -1660,8 +1766,237 @@ public class StatusBarController {
         return false;
     }
 
-    private void checkDynamicIslandState(boolean allowDebounceClose) {
+    private View[] getManagedSlotViews() {
+        return new View[] {
+            widgets != null ? widgets.clockView : null,
+            widgets != null ? widgets.dateView : null,
+            widgets != null ? widgets.weatherView : null,
+            widgets != null ? widgets.netSpeedView : null,
+            widgets != null ? widgets.tempInfoView : null,
+            widgets != null ? widgets.powerInfoView : null,
+            widgets != null ? widgets.sysInfoView : null,
+            widgets != null ? widgets.customTextView : null,
+            dualSignalView,
+            customWifiView,
+            customBatteryView,
+            stockBatteryMirrorView,
+            filteredNotifIconsBox,
+            filteredStatusIconsBox
+        };
+    }
+
+    private void computeParentAccumulatedScale(View v, float[] outXY) {
+        float sx = 1f, sy = 1f;
+        View cur = (v != null && v.getParent() instanceof View) ? (View) v.getParent() : null;
+        while (cur != null && cur != hyperRoot) {
+            sx *= cur.getScaleX();
+            sy *= cur.getScaleY();
+            cur = cur.getParent() instanceof View ? (View) cur.getParent() : null;
+        }
+        outXY[0] = Math.max(0.25f, sx);
+        outXY[1] = Math.max(0.25f, sy);
+    }
+
+    private Map<View, float[]> snapshotSlotVisualRects() {
+        Map<View, float[]> out = new HashMap<>();
+        if (hyperRoot == null || !hyperRoot.isAttachedToWindow()) return out;
+        int[] loc = new int[2];
+        float[] pScale = new float[2];
+        for (View v : getManagedSlotViews()) {
+            if (v == null || !v.isAttachedToWindow() || v.getVisibility() != View.VISIBLE) continue;
+            int w = v.getWidth(), h = v.getHeight();
+            if (w <= 0 || h <= 0) continue;
+            computeParentAccumulatedScale(v, pScale);
+            v.getLocationOnScreen(loc);
+            float visW = w * v.getScaleX() * pScale[0];
+            float visH = h * v.getScaleY() * pScale[1];
+            out.put(v, new float[] { loc[0] + visW * 0.5f, loc[1] + visH * 0.5f, visW, visH });
+        }
+        return out;
+    }
+
+    private void cancelAllSlotAnimations() {
+        if (pendingFlipListener != null && hyperRoot != null) {
+            ViewTreeObserver vto = hyperRoot.getViewTreeObserver();
+            if (vto.isAlive()) vto.removeOnPreDrawListener(pendingFlipListener);
+            pendingFlipListener = null;
+        }
+        for (View v : getManagedSlotViews()) {
+            if (v == null) continue;
+            v.animate().cancel();
+            v.setTranslationX(0f);
+            v.setScaleX(1f);
+            v.setScaleY(1f);
+            v.setAlpha(1f);
+        }
+    }
+
+    private void setFlipContainersClipped(boolean clip) {
+        if (leftCol != null) { leftCol.setClipChildren(clip); leftCol.setClipToPadding(clip); }
+        if (rightCol != null) { rightCol.setClipChildren(clip); rightCol.setClipToPadding(clip); }
+        if (topLeftBox != null) { topLeftBox.setClipChildren(clip); topLeftBox.setClipToPadding(clip); }
+        if (bottomLeftBox != null) { bottomLeftBox.setClipChildren(clip); bottomLeftBox.setClipToPadding(clip); }
+        if (topRightBox != null) { topRightBox.setClipChildren(clip); topRightBox.setClipToPadding(clip); }
+        if (bottomRightBox != null) { bottomRightBox.setClipChildren(clip); bottomRightBox.setClipToPadding(clip); }
+        for (int i = 0; i < 3; i++) {
+            if (left3Wraps[i] != null) { left3Wraps[i].setClipChildren(clip); left3Wraps[i].setClipToPadding(clip); }
+            if (right3Wraps[i] != null) { right3Wraps[i].setClipChildren(clip); right3Wraps[i].setClipToPadding(clip); }
+            if (left3Boxes[i] != null) { left3Boxes[i].setClipChildren(clip); left3Boxes[i].setClipToPadding(clip); }
+            if (right3Boxes[i] != null) { right3Boxes[i].setClipChildren(clip); right3Boxes[i].setClipToPadding(clip); }
+        }
+    }
+
+    private final Runnable restoreFlipClipTask = new Runnable() {
+        @Override
+        public void run() {
+            if (currentLayoutIsThreeRow) {
+                if (leftCol != null) { leftCol.setClipChildren(true); leftCol.setClipToPadding(true); }
+                if (rightCol != null) { rightCol.setClipChildren(true); rightCol.setClipToPadding(true); }
+            }
+            if (topLeftBox != null) { topLeftBox.setClipChildren(true); topLeftBox.setClipToPadding(true); }
+            if (bottomLeftBox != null) { bottomLeftBox.setClipChildren(true); bottomLeftBox.setClipToPadding(true); }
+            if (topRightBox != null) { topRightBox.setClipChildren(true); topRightBox.setClipToPadding(true); }
+            if (bottomRightBox != null) { bottomRightBox.setClipChildren(true); bottomRightBox.setClipToPadding(true); }
+        }
+    };
+
+    /**
+     * Silky FLIP (First-Last-Invert-Play) choreography: smoothly glides every widget from its exact
+     * previous screen coordinates & visual scale into its new 2-row / 3-row position with zero blink!
+     */
+    private void animateFlipSlotsFrom(final Map<View, float[]> beforeRects, final long durationMs) {
+        if (hyperRoot == null || !hyperRoot.isAttachedToWindow() || beforeRects == null || beforeRects.isEmpty()) {
+            return;
+        }
+        final ViewTreeObserver vto = hyperRoot.getViewTreeObserver();
+        if (!vto.isAlive()) return;
+        if (pendingFlipListener != null) {
+            vto.removeOnPreDrawListener(pendingFlipListener);
+            pendingFlipListener = null;
+        }
+        mainHandler.removeCallbacks(restoreFlipClipTask);
+        setFlipContainersClipped(false);
+        final ViewTreeObserver.OnPreDrawListener listener = new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                ViewTreeObserver curVto = hyperRoot.getViewTreeObserver();
+                if (curVto.isAlive()) curVto.removeOnPreDrawListener(this);
+                if (pendingFlipListener == this) pendingFlipListener = null;
+                mainHandler.removeCallbacks(restoreFlipClipTask);
+                mainHandler.postDelayed(restoreFlipClipTask, durationMs + 85L);
+
+                int[] rootLoc = new int[2];
+                hyperRoot.getLocationOnScreen(rootLoc);
+                int rootW = Math.max(1, hyperRoot.getWidth());
+                int rootH = Math.max(1, hyperRoot.getHeight());
+                int[] loc = new int[2];
+                float[] pScale = new float[2];
+
+                for (View v : getManagedSlotViews()) {
+                    if (v == null || !v.isAttachedToWindow() || v.getVisibility() != View.VISIBLE) continue;
+                    int w = v.getWidth(), h = v.getHeight();
+                    if (w <= 0 || h <= 0) continue;
+
+                    final float endTy = v.getTranslationY();
+                    computeParentAccumulatedScale(v, pScale);
+                    v.getLocationOnScreen(loc);
+                    float newVisW = w * pScale[0];
+                    float newVisH = h * pScale[1];
+                    float newCx = loc[0] + newVisW * 0.5f;
+                    float newCy = loc[1] + newVisH * 0.5f;
+
+                    float normY = Math.max(0f, Math.min(1f, (newCy - rootLoc[1]) / rootH));
+                    long stagger = Math.round(normY * 34f);
+
+                    v.setPivotX(w * 0.5f);
+                    v.setPivotY(h * 0.5f);
+
+                    float[] old = beforeRects.get(v);
+                    if (old != null) {
+                        float dx = (old[0] - newCx) / pScale[0];
+                        float dy = (old[1] - newCy) / pScale[1];
+                        float maxDx = rootW * 0.85f;
+                        float maxDy = rootH * 1.6f;
+                        dx = Math.max(-maxDx, Math.min(maxDx, dx));
+                        dy = Math.max(-maxDy, Math.min(maxDy, dy));
+                        float sx = Math.max(0.72f, Math.min(1.38f, old[2] / Math.max(1f, newVisW)));
+                        float sy = Math.max(0.72f, Math.min(1.38f, old[3] / Math.max(1f, newVisH)));
+
+                        if (Math.abs(dx) < 0.7f && Math.abs(dy) < 0.7f
+                                && Math.abs(sx - 1f) < 0.02f && Math.abs(sy - 1f) < 0.02f) {
+                            continue;
+                        }
+                        v.setTranslationX(dx);
+                        v.setTranslationY(endTy + dy);
+                        v.setScaleX(sx);
+                        v.setScaleY(sy);
+                        v.setAlpha(1f);
+                        v.animate()
+                            .translationX(0f)
+                            .translationY(endTy)
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .alpha(1f)
+                            .setStartDelay(stagger)
+                            .setDuration(durationMs)
+                            .setInterpolator(FLUID_SPRING)
+                            .setUpdateListener(a -> invalidateKeyguardMirror())
+                            .start();
+                    } else {
+                        v.setAlpha(0f);
+                        v.setScaleX(0.84f);
+                        v.setScaleY(0.84f);
+                        v.setTranslationY(endTy + dp(3.5f));
+                        v.animate()
+                            .alpha(1f)
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .translationY(endTy)
+                            .setStartDelay(stagger + 28L)
+                            .setDuration(Math.max(150L, Math.round(durationMs * 0.82f)))
+                            .setInterpolator(SOFT_EASE)
+                            .setUpdateListener(a -> invalidateKeyguardMirror())
+                            .start();
+                    }
+                }
+                return true;
+            }
+        };
+        pendingFlipListener = listener;
+        vto.addOnPreDrawListener(listener);
+    }
+
+    private void transitionToCurrentLayoutAnimated(boolean allowFlipAnim) {
         if (statusBarRoot == null || !cfg.enabled) return;
+        ViewGroup host = statusBarIconsFrame != null ? statusBarIconsFrame : statusBarRoot;
+        if (host == null) return;
+        Map<View, float[]> before = allowFlipAnim ? snapshotSlotVisualRects() : null;
+        cancelAllSlotAnimations();
+
+        currentLayoutIsThreeRow = shouldUseThreeRowLayout();
+        currentLayoutIsLandscapeCustom = isLandscapeCustomActive() && !currentLayoutIsThreeRow;
+        Config ac = activeCfg();
+        applyActiveProfileToWidgets(ac);
+        attachWeatherAnim(host);
+        buildOrUpdateOverlay(host);
+        attachBatteryBar(host);
+        syncStatusBarHeight();
+        lastStatusIconsSignature = "";
+        lastNotifIconsSignature = "";
+        syncNotifIslandBehavior();
+        syncBatteryIslandVisibility();
+        syncFilteredNotifIcons();
+        syncFilteredStatusIcons();
+        syncAutoCollapse(false);
+        syncKeyguardVisibility();
+        if (allowFlipAnim && before != null && !before.isEmpty()) {
+            animateFlipSlotsFrom(before, cfg.animDuration);
+        }
+        invalidateKeyguardMirror();
+    }
+
+    private void checkDynamicIslandState(boolean allowDebounceClose) {
+        if (statusBarRoot == null || !cfg.enabled || isLandscapeStockMode()) return;
         int screenW = statusBarRoot.getWidth() > 0
             ? statusBarRoot.getWidth()
             : app.getResources().getDisplayMetrics().widthPixels;
@@ -1697,40 +2032,23 @@ public class StatusBarController {
                 + " threeRow=" + want3Row + " indep3=" + cfg.islandIndependentConfig
                 + " keepIcons=" + cfg.islandKeepIcons
                 + " bounds=[" + detectedIslandLeftPx + "," + detectedIslandRightPx + "]");
-            ViewGroup host = statusBarIconsFrame != null ? statusBarIconsFrame : statusBarRoot;
-            if (host != null) {
-                currentLayoutIsThreeRow = want3Row;
-                Config ac = activeCfg();
-                applyActiveProfileToWidgets(ac);
-                attachWeatherAnim(host);
-                buildOrUpdateOverlay(host);
-                attachBatteryBar(host);
-                syncStatusBarHeight();
-                lastStatusIconsSignature = "";
-                lastNotifStyleSig = "";
-                syncNotifIslandBehavior();
-                syncBatteryIslandVisibility();
-                syncFilteredStatusIcons();
-                styleNotifArea();
-                syncAutoCollapse(false);
-                syncKeyguardVisibility();
-                if (cfg.islandAnimEnabled && hyperRoot != null) {
-                    hyperRoot.animate().cancel();
-                    hyperRoot.setAlpha(0.35f);
-                    hyperRoot.animate().alpha(1f).setDuration(200L).setInterpolator(COLLAPSE_INTERP)
-                        .setUpdateListener(a -> invalidateKeyguardMirror()).start();
-                }
-                invalidateKeyguardMirror();
-            }
+            transitionToCurrentLayoutAnimated(cfg.islandAnimEnabled);
         } else if (boundsChanged || (showingChanged && want3Row)) {
+            Map<View, float[]> before = cfg.islandAnimEnabled ? snapshotSlotVisualRects() : null;
+            if (before != null) cancelAllSlotAnimations();
             updateThreeRowHorizontalGeometry();
+            if (cfg.islandAnimEnabled && before != null && !before.isEmpty()) {
+                animateFlipSlotsFrom(before, Math.max(160L, Math.round(cfg.animDuration * 0.78f)));
+            }
             invalidateKeyguardMirror();
         }
 
         if (showingChanged) {
             lastStatusIconsSignature = "";
+            lastNotifIconsSignature = "";
             syncNotifIslandBehavior();
             syncBatteryIslandVisibility();
+            syncFilteredNotifIcons();
             syncFilteredStatusIcons();
             syncAutoCollapse(true);
             invalidateKeyguardMirror();
@@ -1823,6 +2141,10 @@ public class StatusBarController {
                     if (immersivePaused && screenOn && statusBarRoot.isShown()) {
                         exitImmersivePause();
                     }
+                    if (isLandscapeStockMode()) {
+                        enforceLandscapeStockBarVisible();
+                        return true;
+                    }
                     if (statusBarContents != null) {
                         if (statusBarContents.getVisibility() != View.INVISIBLE) {
                             statusBarContents.setVisibility(View.INVISIBLE);
@@ -1836,38 +2158,6 @@ public class StatusBarController {
                         int want = isOnLockscreen() ? View.GONE : View.VISIBLE;
                         if (hyperRoot.getVisibility() != want) {
                             hyperRoot.setVisibility(want);
-                        }
-                    }
-                    // Lightweight guard (<0.01ms): stop HyperOS Folme/Island animations from shrinking or hiding notif icons
-                    if (islandCurrentlyShowing && cfg.islandKeepIcons) {
-                        if (stockNotifArea != null) {
-                            if (stockNotifArea.getVisibility() != View.VISIBLE) stockNotifArea.setVisibility(View.VISIBLE);
-                            if (stockNotifArea.getAlpha() < 0.99f) stockNotifArea.setAlpha(1f);
-                        }
-                        if (notifIconContainer != null) {
-                            boolean restored = false;
-                            if (notifIconContainer.getVisibility() != View.VISIBLE) {
-                                notifIconContainer.setVisibility(View.VISIBLE);
-                                restored = true;
-                            }
-                            if (notifIconContainer.getAlpha() < 0.99f) {
-                                notifIconContainer.setAlpha(1f);
-                                restored = true;
-                            }
-                            if (notifIconContainer.getScaleX() < 0.99f) notifIconContainer.setScaleX(1f);
-                            if (notifIconContainer.getScaleY() < 0.99f) notifIconContainer.setScaleY(1f);
-                            int nch = Math.min(5, notifIconContainer.getChildCount());
-                            for (int i = 0; i < nch; i++) {
-                                View ch = notifIconContainer.getChildAt(i);
-                                if (!(ch instanceof ImageView) || ((ImageView) ch).getDrawable() == null) continue;
-                                if (ch.getVisibility() != View.VISIBLE) { ch.setVisibility(View.VISIBLE); restored = true; }
-                                if (ch.getAlpha() < 0.99f) { ch.setAlpha(1f); restored = true; }
-                                if (ch.getScaleX() < 0.99f) { ch.setScaleX(1f); restored = true; }
-                                if (ch.getScaleY() < 0.99f) { ch.setScaleY(1f); restored = true; }
-                            }
-                            if (restored) {
-                                mainHandler.post(islandIconsPostSyncTask);
-                            }
                         }
                     }
                 }
@@ -1994,8 +2284,16 @@ public class StatusBarController {
     }
 
     private void syncStatusBarHeight() {
+        if (isLandscapeStockMode()) return;
         int baseH = cfg.statusBarHeightPx > 0 ? cfg.statusBarHeightPx : originalStatusBarHeight;
-        int targetH = (currentLayoutIsThreeRow && cfg.islandHeightPx > 0) ? cfg.islandHeightPx : baseH;
+        int targetH;
+        if (currentLayoutIsLandscapeCustom && !currentLayoutIsThreeRow) {
+            targetH = cfg.landscapeHeightPx > 0 ? cfg.landscapeHeightPx : originalStatusBarHeight;
+        } else if (currentLayoutIsThreeRow && cfg.islandHeightPx > 0) {
+            targetH = cfg.islandHeightPx;
+        } else {
+            targetH = baseH;
+        }
         if (statusBarRoot != null && statusBarRoot.getLayoutParams() != null && targetH > 0) {
             if (statusBarRoot.getLayoutParams().height != targetH) {
                 statusBarRoot.getLayoutParams().height = targetH;
@@ -2124,13 +2422,17 @@ public class StatusBarController {
         statusBarContents = findByIdName(root, "status_bar_contents");
         stockClock = findByIdName(root, "clock");
 
-        // On HyperOS portrait notch phones, active notification icons live in notification_icon_area
+        // Keep stock notification_icon_area untouched in statusBarContents; we mirror its icons into filteredNotifIconsBox
+        // so HyperOS NotificationContainerIslandMonitor & Folme can NEVER hide or shrink notification icons!
         stockNotifArea = findByIdName(root, "notification_icon_area");
+        stockFullscreenNotifArea = findByIdName(root, "fullscreen_notification_icon_area");
         if (stockNotifArea == null) {
-            stockNotifArea = findByIdName(root, "fullscreen_notification_icon_area");
+            stockNotifArea = stockFullscreenNotifArea;
         }
         notifIconContainer = findNotificationIconContainer(stockNotifArea);
+        fullscreenNotifContainer = findNotificationIconContainer(stockFullscreenNotifArea);
         notifIslandReflectSearched = false;
+        notifHierarchyHooked = false;
 
         View si = findByIdName(root, "statusIcons");
         stockStatusIcons = (si instanceof ViewGroup) ? (ViewGroup) si : null;
@@ -2140,8 +2442,6 @@ public class StatusBarController {
             stockBatteryMirrorView.setSource(stockBattery);
         }
         stockPrivacyArea = findByIdName(root, "privacy_area");
-
-        rememberOriginal(stockNotifArea);
     }
 
     private void rememberOriginal(View v) {
@@ -2172,10 +2472,20 @@ public class StatusBarController {
             return;
         }
 
+        isLandscape = detectLandscape();
+        lastDisplayRotation = readCurrentDisplayRotation();
+
+        // Stock status bar when rotated to Landscape ("stock" mode)
+        if (isLandscapeStockMode()) {
+            enforceLandscapeStockBarVisible();
+            return;
+        }
+        currentLayoutIsLandscapeStock = false;
+
         // Remove hidden HyperOS rounded-corner / cutout horizontal paddings so 0 truly means flush 0px!
         enforceZeroHostEdgePadding();
 
-        // Refresh live Dynamic Island detection before selecting active 2-row vs 3-row profile
+        // Refresh live Dynamic Island detection before selecting active 2-row vs 3-row vs Landscape profile
         int screenW = statusBarRoot.getWidth() > 0
             ? statusBarRoot.getWidth()
             : app.getResources().getDisplayMetrics().widthPixels;
@@ -2188,13 +2498,14 @@ public class StatusBarController {
             detectedIslandRightPx = -1;
         }
         currentLayoutIsThreeRow = shouldUseThreeRowLayout();
+        currentLayoutIsLandscapeCustom = isLandscapeCustomActive() && !currentLayoutIsThreeRow;
         Config ac = activeCfg();
 
         // Hide stock status_bar_contents INVISIBLE + alpha=0 (keeps HyperOS controllers happy with zero ghost flash!)
         enforceStockContentsHidden();
 
-        // Apply active profile (2-row or completely independent 3-row) to all widgets
-        isLandscape = detectLandscape();
+        // Apply active profile (Landscape custom, 3-row independent, or 2-row base) to all widgets
+        cancelAllSlotAnimations();
         applyActiveProfileToWidgets(ac);
         if (gestureHandler != null) {
             gestureHandler.applyConfig(cfg);
@@ -2206,7 +2517,7 @@ public class StatusBarController {
         // Layer 1: Animated weather background overlay
         attachWeatherAnim(host);
 
-        // Layer 2: Structured 2-row 4-quadrant layout filling full width of status_bar_icons
+        // Layer 2: Structured 2-row / 3-row / Landscape layout filling full width of status_bar_icons
         buildOrUpdateOverlay(host);
 
         // Layer 3: Battery energy bar on top or bottom edge
@@ -2215,13 +2526,13 @@ public class StatusBarController {
         // Layer 4: Mirror onto MiuiKeyguardStatusBarView (Lockscreen + Notification Shade transition)
         attachKeyguardMirror();
 
-        // Force status icons & notif area re-sync on explicit config reload
+        // Force status & notification icons re-sync on explicit config reload
         lastStatusIconsSignature = "";
-        lastNotifStyleSig = "";
+        lastNotifIconsSignature = "";
         syncNotifIslandBehavior();
         syncBatteryIslandVisibility();
+        syncFilteredNotifIcons();
         syncFilteredStatusIcons();
-        styleNotifArea();
         syncAutoCollapse(false);
         syncAdaptiveTint();
         syncKeyguardVisibility();
@@ -2277,6 +2588,8 @@ public class StatusBarController {
         // Base outer vertical padding (top & bottom independently adjustable!)
         boolean want3Row = shouldUseThreeRowLayout();
         currentLayoutIsThreeRow = want3Row;
+        currentLayoutIsLandscapeCustom = isLandscapeCustomActive() && !want3Row;
+        boolean landC = currentLayoutIsLandscapeCustom;
         leftIs3RowActive = false;
         rightIs3RowActive = false;
         islandCenterSpacer = null;
@@ -2286,12 +2599,16 @@ public class StatusBarController {
         }
 
         Config ac = activeCfg();
-        int topM = want3Row ? cfg.islandMarginTop : cfg.marginTop;
-        int botM = want3Row ? cfg.islandMarginBottom : cfg.marginBottom;
+        int topM = want3Row ? cfg.islandMarginTop : (landC ? cfg.landscapeMarginTop : cfg.marginTop);
+        int botM = want3Row ? cfg.islandMarginBottom : (landC ? cfg.landscapeMarginBottom : cfg.marginBottom);
         int padTop = dpInt(topM * 0.5f) + (ac.batteryBarEnabled && !"bottom".equals(ac.batteryBarStyle) ? dpInt(ac.batteryBarThickness + 0.5f) : 0);
         int padBot = dpInt(botM * 0.5f) + (ac.batteryBarEnabled && "bottom".equals(ac.batteryBarStyle) ? dpInt(ac.batteryBarThickness + 0.5f) : 0);
-        int baseH = dpInt((want3Row ? cfg.islandMarginHoriz : cfg.marginHoriz) * 0.5f);
-        hyperRoot.setPaddingRelative(baseH, padTop, baseH, padBot);
+        int baseH = dpInt((want3Row ? cfg.islandMarginHoriz : (landC ? cfg.landscapeMarginHoriz : cfg.marginHoriz)) * 0.5f);
+        int[] landCut = new int[2];
+        if (landC || (isLandscape && cfg.landscapeCutoutAvoid)) {
+            readLandscapeCutoutInsets(landCut);
+        }
+        hyperRoot.setPadding(baseH + landCut[0], padTop, baseH + landCut[1], padBot);
         hyperRoot.removeAllViews();
 
         if (want3Row) {
@@ -2310,12 +2627,18 @@ public class StatusBarController {
         topRightBox = makeRowBox(Gravity.END | Gravity.CENTER_VERTICAL);
         bottomRightBox = makeRowBox(Gravity.END | Gravity.CENTER_VERTICAL);
         centerBox = makeRowBox(Gravity.CENTER);
-        float r1Dy = dp(cfg.row1OffsetY * 0.5f);
-        float r2Dy = dp(cfg.row2OffsetY * 0.5f);
+        float baseScale = landC ? (cfg.landscapeScale / 100f) : 1f;
+        float r1Dy = dp((landC ? cfg.landscapeRow1OffsetY : cfg.row1OffsetY) * 0.5f);
+        float r2Dy = dp((landC ? cfg.landscapeRow2OffsetY : cfg.row2OffsetY) * 0.5f);
         topLeftBox.setTranslationY(r1Dy);
         topRightBox.setTranslationY(r1Dy);
         bottomLeftBox.setTranslationY(r2Dy);
         bottomRightBox.setTranslationY(r2Dy);
+        topLeftBox.setScaleX(baseScale); topLeftBox.setScaleY(baseScale);
+        bottomLeftBox.setScaleX(baseScale); bottomLeftBox.setScaleY(baseScale);
+        topRightBox.setScaleX(baseScale); topRightBox.setScaleY(baseScale);
+        bottomRightBox.setScaleX(baseScale); bottomRightBox.setScaleY(baseScale);
+        centerBox.setScaleX(baseScale); centerBox.setScaleY(baseScale);
         attachScalePivotGuard(topLeftBox, true);
         attachScalePivotGuard(bottomLeftBox, true);
         attachScalePivotGuard(topRightBox, false);
@@ -2325,20 +2648,30 @@ public class StatusBarController {
         leftCollapseState = -1;
         rightCollapseState = -1;
 
-        int camW = computeCameraWidthPx();
-        float leftW = cfg.leftRatio;
-        float rightW = 100f - cfg.leftRatio;
+        int camW = landC ? 0 : computeCameraWidthPx();
+        float leftW = landC ? cfg.landscapeLeftRatio : cfg.leftRatio;
+        float rightW = 100f - leftW;
 
-        int r1L = dpInt(cfg.row1MarginLeft * 0.5f);
-        int r1R = dpInt(cfg.row1MarginRight * 0.5f);
-        int r2L = dpInt(cfg.row2MarginLeft * 0.5f);
-        int r2R = dpInt(cfg.row2MarginRight * 0.5f);
-        int rGap = dpInt(cfg.rowGap * 0.5f);
+        int r1L = dpInt((landC ? cfg.landscapeRow1MarginLeft : cfg.row1MarginLeft) * 0.5f);
+        int r1R = dpInt((landC ? cfg.landscapeRow1MarginRight : cfg.row1MarginRight) * 0.5f);
+        int r2L = dpInt((landC ? cfg.landscapeRow2MarginLeft : cfg.row2MarginLeft) * 0.5f);
+        int r2R = dpInt((landC ? cfg.landscapeRow2MarginRight : cfg.row2MarginRight) * 0.5f);
+        int rGap = dpInt((landC ? cfg.landscapeRowGap : cfg.rowGap) * 0.5f);
+        int sGap = landC ? cfg.landscapeSlotGap : cfg.slotGap;
 
-        boolean effectiveDual = cfg.dualRowEnabled && !(isLandscape && "auto_single".equals(cfg.landscapeMode));
-        boolean legacyAsymCam = !cfg.autoCollapseLeft && !cfg.autoCollapseRight
+        List<String> slTL = landC ? cfg.landscapeTopLeft : cfg.topLeft;
+        List<String> slBL = landC ? cfg.landscapeBottomLeft : cfg.bottomLeft;
+        List<String> slTR = landC ? cfg.landscapeTopRight : cfg.topRight;
+        List<String> slBR = landC ? cfg.landscapeBottomRight : cfg.bottomRight;
+        List<String> slC = landC ? cfg.landscapeCenter : cfg.center;
+
+        boolean effectiveDual = landC
+            ? cfg.landscapeDualRow
+            : (cfg.dualRowEnabled && !(isLandscape && "auto_single".equals(cfg.landscapeMode)));
+        boolean effClockSpan = !landC && cfg.clockSpan2Rows;
+        boolean legacyAsymCam = !landC && !cfg.autoCollapseLeft && !cfg.autoCollapseRight
             && ("top".equals(cfg.cameraPosition) || "bottom".equals(cfg.cameraPosition));
-        useColumnDualRow = effectiveDual && !cfg.clockSpan2Rows && !legacyAsymCam;
+        useColumnDualRow = effectiveDual && !effClockSpan && !legacyAsymCam;
 
         if (useColumnDualRow) {
             // Independent Left & Right 2-row columns so either side can seamlessly auto-collapse to 1 centered row!
@@ -2373,19 +2706,19 @@ public class StatusBarController {
             rightCol.addView(topRightBox, trLp);
             rightCol.addView(bottomRightBox, brLp);
 
-            assembleRowWithCamera(hyperRoot, leftCol, rightCol, camW, leftW, rightW, true);
-        } else if (effectiveDual && !cfg.clockSpan2Rows) {
+            assembleRowWithCamera(hyperRoot, leftCol, rightCol, camW, leftW, rightW, true, slC);
+        } else if (effectiveDual && !effClockSpan) {
             // Legacy asymmetric cameraPosition (top/bottom only) when auto-collapse is disabled
             hyperRoot.setOrientation(LinearLayout.VERTICAL);
 
             LinearLayout row1 = buildHorizontalRow(topLeftBox, topRightBox,
                 ("top".equals(cfg.cameraPosition) || "both".equals(cfg.cameraPosition)) ? camW : 0,
-                leftW, rightW, true);
+                leftW, rightW, true, slC);
             row1.setPaddingRelative(r1L, 0, r1R, 0);
 
             LinearLayout row2 = buildHorizontalRow(bottomLeftBox, bottomRightBox,
                 ("bottom".equals(cfg.cameraPosition) || "both".equals(cfg.cameraPosition)) ? camW : 0,
-                leftW, rightW, false);
+                leftW, rightW, false, slC);
             row2.setPaddingRelative(r2L, 0, r2R, 0);
 
             LinearLayout.LayoutParams r1Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
@@ -2397,13 +2730,13 @@ public class StatusBarController {
             // clockSpan2Rows == true
             hyperRoot.setOrientation(LinearLayout.HORIZONTAL);
             hyperRoot.setGravity(Gravity.CENTER_VERTICAL);
-            hyperRoot.setPaddingRelative(baseH + r1L, padTop, baseH + r1R, padBot);
+            hyperRoot.setPadding(baseH + landCut[0] + r1L, padTop, baseH + landCut[1] + r1R, padBot);
 
             LinearLayout leftSide = new LinearLayout(app);
             leftSide.setOrientation(LinearLayout.HORIZONTAL);
             leftSide.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             leftSide.setClipChildren(false);
-            if (cfg.clockShow) {
+            if (ac.clockShow) {
                 detachFromParent(widgets.clockView);
                 leftSide.addView(widgets.clockView, wrapLp());
             }
@@ -2422,21 +2755,21 @@ public class StatusBarController {
             rightSide.addView(topRightBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
             rightSide.addView(bottomRightBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-            assembleRowWithCamera(hyperRoot, leftSide, rightSide, camW, leftW, rightW, true);
+            assembleRowWithCamera(hyperRoot, leftSide, rightSide, camW, leftW, rightW, true, slC);
         } else {
             // Single-row mode uses Row 1 margins
             hyperRoot.setOrientation(LinearLayout.HORIZONTAL);
             hyperRoot.setGravity(Gravity.CENTER_VERTICAL);
-            hyperRoot.setPaddingRelative(baseH + r1L, padTop, baseH + r1R, padBot);
-            assembleRowWithCamera(hyperRoot, topLeftBox, topRightBox, camW, leftW, rightW, true);
+            hyperRoot.setPadding(baseH + landCut[0] + r1L, padTop, baseH + landCut[1] + r1R, padBot);
+            assembleRowWithCamera(hyperRoot, topLeftBox, topRightBox, camW, leftW, rightW, true, slC);
         }
 
         // Populate all slots into their configured quadrants
-        populateBox(topLeftBox, cfg.topLeft);
-        if (effectiveDual) populateBox(bottomLeftBox, cfg.bottomLeft);
-        populateBox(topRightBox, cfg.topRight);
-        if (effectiveDual) populateBox(bottomRightBox, cfg.bottomRight);
-        populateBox(centerBox, cfg.center);
+        populateBoxWithGap(topLeftBox, slTL, sGap);
+        if (effectiveDual) populateBoxWithGap(bottomLeftBox, slBL, sGap);
+        populateBoxWithGap(topRightBox, slTR, sGap);
+        if (effectiveDual) populateBoxWithGap(bottomRightBox, slBR, sGap);
+        populateBoxWithGap(centerBox, slC, sGap);
 
         applyIconBackground(topLeftBox);
         applyIconBackground(bottomLeftBox);
@@ -2670,19 +3003,23 @@ public class StatusBarController {
     }
 
     private void hookNotifHierarchyListener() {
-        if (notifHierarchyHooked || !(stockNotifArea instanceof ViewGroup)) return;
-        ViewGroup container = (ViewGroup) stockNotifArea;
-        if (container.getChildCount() > 0 && container.getChildAt(0) instanceof ViewGroup) {
-            container = (ViewGroup) container.getChildAt(0);
+        if (notifHierarchyHooked) return;
+        ViewGroup container = notifIconContainer;
+        if (container == null && stockNotifArea instanceof ViewGroup) {
+            container = (ViewGroup) stockNotifArea;
+            if (container.getChildCount() > 0 && container.getChildAt(0) instanceof ViewGroup) {
+                container = (ViewGroup) container.getChildAt(0);
+            }
         }
+        if (container == null) return;
         notifHierarchyHooked = true;
         container.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
             @Override
             public void onChildViewAdded(View parent, View child) {
                 mainHandler.post(() -> {
-                    if (screenOn && cfg.enabled) {
-                        lastNotifStyleSig = "";
-                        styleNotifArea();
+                    if (screenOn && cfg.enabled && !isLandscapeStockMode()) {
+                        lastNotifIconsSignature = "";
+                        syncFilteredNotifIcons();
                         syncAutoCollapse(true);
                     }
                 });
@@ -2691,7 +3028,9 @@ public class StatusBarController {
             @Override
             public void onChildViewRemoved(View parent, View child) {
                 mainHandler.post(() -> {
-                    if (screenOn && cfg.enabled) {
+                    if (screenOn && cfg.enabled && !isLandscapeStockMode()) {
+                        lastNotifIconsSignature = "";
+                        syncFilteredNotifIcons();
                         syncAutoCollapse(true);
                     }
                 });
@@ -2700,38 +3039,9 @@ public class StatusBarController {
     }
 
     private boolean hasActiveNotifications() {
-        if (stockNotifArea == null) return false;
-        return hasActiveNotifChildRecursive(stockNotifArea, 0);
-    }
-
-    private boolean hasActiveNotifChildRecursive(View v, int depth) {
-        if (v == null || depth > 4) return false;
-        boolean ignoreOsHide = islandCurrentlyShowing && cfg.islandKeepIcons;
-        if (v instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) v;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                View ch = vg.getChildAt(i);
-                if (ch == null) continue;
-                if (!ignoreOsHide && (ch.getVisibility() != View.VISIBLE || ch.getAlpha() <= 0.05f)) continue;
-                if (ch instanceof ViewGroup) {
-                    if (hasActiveNotifChildRecursive(ch, depth + 1)) return true;
-                } else {
-                    if (!ignoreOsHide) {
-                        int visState = getIconVisibleStateRaw(ch);
-                        if (visState == 2) continue; // 2 == STATE_HIDDEN
-                    }
-                    if (ch instanceof ImageView) {
-                        if (((ImageView) ch).getDrawable() != null) return true;
-                    } else if (ch instanceof TextView) {
-                        CharSequence t = ((TextView) ch).getText();
-                        if (t != null && t.length() > 0) return true;
-                    } else {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
+        return filteredNotifIconsBox != null
+            && filteredNotifIconsBox.getVisibility() == View.VISIBLE
+            && filteredNotifIconsBox.getChildCount() > 0;
     }
 
     private int getIconVisibleStateRaw(View v) {
@@ -2801,7 +3111,7 @@ public class StatusBarController {
                     && widgets.weatherView.getVisibility() == View.VISIBLE
                     && !isBlankText(widgets.weatherView);
             case "clock":
-                return ac.clockShow && (currentLayoutIsThreeRow || !(cfg.dualRowEnabled && cfg.clockSpan2Rows));
+                return ac.clockShow && (currentLayoutIsThreeRow || currentLayoutIsLandscapeCustom || !(cfg.dualRowEnabled && cfg.clockSpan2Rows));
             case "date":
                 return ac.dateShow;
             case "mobile":
@@ -2827,9 +3137,9 @@ public class StatusBarController {
     }
 
     private void syncAutoCollapse(boolean animate) {
-        if (!cfg.enabled) return;
+        if (!cfg.enabled || isLandscapeStockMode()) return;
         if (currentLayoutIsThreeRow) {
-            syncThreeRowAutoCollapse();
+            syncThreeRowAutoCollapse(animate);
             // If one side remained 2-row, still run normal 2-row auto-collapse on that side
             boolean changed2 = false;
             if (!leftIs3RowActive && topLeftBox != null && bottomLeftBox != null) {
@@ -2853,11 +3163,20 @@ public class StatusBarController {
             if (changed2) invalidateKeyguardMirror();
             return;
         }
-        if (!cfg.dualRowEnabled) return;
-        if (!useColumnDualRow && !cfg.clockSpan2Rows) return;
+        boolean landC = currentLayoutIsLandscapeCustom;
+        boolean effDual = landC ? cfg.landscapeDualRow : cfg.dualRowEnabled;
+        if (!effDual) return;
+        if (!useColumnDualRow && (landC || !cfg.clockSpan2Rows)) return;
 
-        int nextLeft = computeSideCollapseState(cfg.autoCollapseLeft, cfg.topLeft, cfg.bottomLeft);
-        int nextRight = computeSideCollapseState(cfg.autoCollapseRight, cfg.topRight, cfg.bottomRight);
+        boolean acLeft = landC ? cfg.landscapeAutoCollapseLeft : cfg.autoCollapseLeft;
+        boolean acRight = landC ? cfg.landscapeAutoCollapseRight : cfg.autoCollapseRight;
+        List<String> slTL = landC ? cfg.landscapeTopLeft : cfg.topLeft;
+        List<String> slBL = landC ? cfg.landscapeBottomLeft : cfg.bottomLeft;
+        List<String> slTR = landC ? cfg.landscapeTopRight : cfg.topRight;
+        List<String> slBR = landC ? cfg.landscapeBottomRight : cfg.bottomRight;
+
+        int nextLeft = computeSideCollapseState(acLeft, slTL, slBL);
+        int nextRight = computeSideCollapseState(acRight, slTR, slBR);
 
         boolean changed = false;
         if (nextLeft != leftCollapseState) {
@@ -2877,20 +3196,22 @@ public class StatusBarController {
         }
     }
 
-    private void syncThreeRowAutoCollapse() {
+    private void syncThreeRowAutoCollapse(boolean animate) {
         boolean anyChanged = false;
         if (leftIs3RowActive) {
-            anyChanged |= applyThreeRowSideCollapse(left3Wraps,
-                cfg.islandRow1Left, cfg.islandRow2Left, cfg.islandRow3Left);
+            anyChanged |= applyThreeRowSideCollapse(leftCol, left3Wraps,
+                cfg.islandRow1Left, cfg.islandRow2Left, cfg.islandRow3Left, animate);
         }
         if (rightIs3RowActive) {
-            anyChanged |= applyThreeRowSideCollapse(right3Wraps,
-                cfg.islandRow1Right, cfg.islandRow2Right, cfg.islandRow3Right);
+            anyChanged |= applyThreeRowSideCollapse(rightCol, right3Wraps,
+                cfg.islandRow1Right, cfg.islandRow2Right, cfg.islandRow3Right, animate);
         }
         if (anyChanged) invalidateKeyguardMirror();
     }
 
-    private boolean applyThreeRowSideCollapse(FrameLayout[] wraps, List<String> r1, List<String> r2, List<String> r3) {
+    private boolean applyThreeRowSideCollapse(
+            final LinearLayout col, final FrameLayout[] wraps,
+            List<String> r1, List<String> r2, List<String> r3, boolean allowAnim) {
         List<List<String>> all = new ArrayList<>(3);
         all.add(r1); all.add(r2); all.add(r3);
         boolean[] show = new boolean[3];
@@ -2911,6 +3232,19 @@ public class StatusBarController {
             if (show[i]) visibleCount++;
         }
         if (visibleCount == 0) show[0] = true; // Never hide entire side
+
+        // Capture old screen centers for smooth vertical FLIP breathing when rows appear/hide inside 3-row mode
+        final float[] oldCy = new float[3];
+        final boolean[] wasVis = new boolean[3];
+        int[] tmpLoc = new int[2];
+        for (int i = 0; i < 3; i++) {
+            FrameLayout w = wraps[i];
+            if (w != null && w.getVisibility() == View.VISIBLE && w.getHeight() > 0) {
+                w.getLocationOnScreen(tmpLoc);
+                oldCy[i] = tmpLoc[1] + w.getHeight() * 0.5f;
+                wasVis[i] = true;
+            }
+        }
 
         int rGap = dpInt(cfg.islandRowGap * 0.5f);
         boolean changed = false;
@@ -2934,6 +3268,45 @@ public class StatusBarController {
                 firstShown = false;
             }
         }
+
+        if (changed && allowAnim && cfg.autoCollapseAnim && col != null && col.isAttachedToWindow()) {
+            final long dur = Math.max(160L, Math.round(cfg.animDuration * 0.85f));
+            final ViewTreeObserver vto = col.getViewTreeObserver();
+            if (vto.isAlive()) {
+                vto.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                    @Override
+                    public boolean onPreDraw() {
+                        ViewTreeObserver cv = col.getViewTreeObserver();
+                        if (cv.isAlive()) cv.removeOnPreDrawListener(this);
+                        int[] loc = new int[2];
+                        for (int i = 0; i < 3; i++) {
+                            FrameLayout w = wraps[i];
+                            if (w == null || w.getVisibility() != View.VISIBLE || w.getHeight() <= 0) continue;
+                            w.animate().cancel();
+                            if (wasVis[i]) {
+                                w.getLocationOnScreen(loc);
+                                float newCy = loc[1] + w.getHeight() * 0.5f;
+                                float dy = oldCy[i] - newCy;
+                                if (Math.abs(dy) >= 0.8f) {
+                                    w.setTranslationY(dy);
+                                    w.setAlpha(1f);
+                                    w.animate().translationY(0f).alpha(1f)
+                                        .setDuration(dur).setInterpolator(FLUID_SPRING)
+                                        .setUpdateListener(a -> invalidateKeyguardMirror()).start();
+                                }
+                            } else {
+                                w.setAlpha(0f);
+                                w.setTranslationY(dp(4f));
+                                w.animate().alpha(1f).translationY(0f)
+                                    .setStartDelay(25L).setDuration(dur).setInterpolator(SOFT_EASE)
+                                    .setUpdateListener(a -> invalidateKeyguardMirror()).start();
+                            }
+                        }
+                        return true;
+                    }
+                });
+            }
+        }
         return changed;
     }
 
@@ -2947,22 +3320,56 @@ public class StatusBarController {
     }
 
     private void applySideCollapseVisuals(
-            LinearLayout topBox, LinearLayout botBox,
-            boolean isLeft, int prevState, int newState, boolean allowAnim) {
+            final LinearLayout topBox, final LinearLayout botBox,
+            final boolean isLeft, final int prevState, final int newState, boolean allowAnim) {
         if (topBox == null || botBox == null) return;
 
-        boolean doAnim = allowAnim && cfg.autoCollapseAnim && prevState != -1 && prevState != newState;
-        float sc = cfg.collapsedScale / 100f;
-        int r1M = dpInt((isLeft ? cfg.row1MarginLeft : cfg.row1MarginRight) * 0.5f);
-        int r2M = dpInt((isLeft ? cfg.row2MarginLeft : cfg.row2MarginRight) * 0.5f);
-        int colM = cfg.collapsedMargin >= 0 ? dpInt(cfg.collapsedMargin * 0.5f) : r1M;
-        int rGap = dpInt(cfg.rowGap * 0.5f);
-        float r1Dy = dp(cfg.row1OffsetY * 0.5f);
-        float r2Dy = dp(cfg.row2OffsetY * 0.5f);
-        float colDy = dp(cfg.collapsedOffsetY * 0.5f);
+        final boolean landC = currentLayoutIsLandscapeCustom;
+        final boolean doAnim = allowAnim && cfg.autoCollapseAnim && prevState != -1 && prevState != newState;
+        final float baseScale = landC ? (cfg.landscapeScale / 100f) : 1f;
+        final float sc = baseScale * (cfg.collapsedScale / 100f);
+        int r1M = dpInt((isLeft
+            ? (landC ? cfg.landscapeRow1MarginLeft : cfg.row1MarginLeft)
+            : (landC ? cfg.landscapeRow1MarginRight : cfg.row1MarginRight)) * 0.5f);
+        int r2M = dpInt((isLeft
+            ? (landC ? cfg.landscapeRow2MarginLeft : cfg.row2MarginLeft)
+            : (landC ? cfg.landscapeRow2MarginRight : cfg.row2MarginRight)) * 0.5f);
+        int colM = (!landC && cfg.collapsedMargin >= 0) ? dpInt(cfg.collapsedMargin * 0.5f) : r1M;
+        int rGap = dpInt((landC ? cfg.landscapeRowGap : cfg.rowGap) * 0.5f);
+        final float r1Dy = dp((landC ? cfg.landscapeRow1OffsetY : cfg.row1OffsetY) * 0.5f);
+        final float r2Dy = dp((landC ? cfg.landscapeRow2OffsetY : cfg.row2OffsetY) * 0.5f);
+        final float colDy = landC ? r1Dy : dp(cfg.collapsedOffsetY * 0.5f);
+
+        // Snapshot exact current visual anchors & scales BEFORE changing visibility / margins (true FLIP!)
+        int[] loc = new int[2];
+        final boolean topHadRect = doAnim && topBox.getVisibility() == View.VISIBLE && topBox.getWidth() > 0 && topBox.getHeight() > 0;
+        final float oldTopAnchorX, oldTopCy, oldTopSx, oldTopSy;
+        if (topHadRect) {
+            topBox.getLocationOnScreen(loc);
+            oldTopAnchorX = isLeft ? loc[0] : (loc[0] + topBox.getWidth() * topBox.getScaleX());
+            oldTopCy = loc[1] + topBox.getHeight() * topBox.getScaleY() * 0.5f;
+            oldTopSx = topBox.getScaleX();
+            oldTopSy = topBox.getScaleY();
+        } else {
+            oldTopAnchorX = 0f; oldTopCy = 0f; oldTopSx = baseScale; oldTopSy = baseScale;
+        }
+
+        final boolean botHadRect = doAnim && botBox.getVisibility() == View.VISIBLE && botBox.getWidth() > 0 && botBox.getHeight() > 0;
+        final float oldBotAnchorX, oldBotCy, oldBotSx, oldBotSy;
+        if (botHadRect) {
+            botBox.getLocationOnScreen(loc);
+            oldBotAnchorX = isLeft ? loc[0] : (loc[0] + botBox.getWidth() * botBox.getScaleX());
+            oldBotCy = loc[1] + botBox.getHeight() * botBox.getScaleY() * 0.5f;
+            oldBotSx = botBox.getScaleX();
+            oldBotSy = botBox.getScaleY();
+        } else {
+            oldBotAnchorX = 0f; oldBotCy = 0f; oldBotSx = baseScale; oldBotSy = baseScale;
+        }
 
         topBox.animate().cancel();
         botBox.animate().cancel();
+        topBox.setTranslationX(0f);
+        botBox.setTranslationX(0f);
 
         if (newState == 1) {
             // Collapse to single centered Top row
@@ -2970,14 +3377,9 @@ public class StatusBarController {
             topBox.setVisibility(View.VISIBLE);
             topBox.setAlpha(1f);
             updateRowBoxMargins(topBox, isLeft, useColumnDualRow ? colM : 0, 0);
-            topBox.setPivotX(isLeft ? 0f : topBox.getWidth());
-            topBox.setPivotY(topBox.getHeight() * 0.5f);
-            if (doAnim) {
-                topBox.setTranslationY(colDy - dp(8f));
-                topBox.animate().translationY(colDy).scaleX(sc).scaleY(sc)
-                    .setDuration(220L).setInterpolator(COLLAPSE_INTERP)
-                    .setUpdateListener(a -> invalidateKeyguardMirror()).start();
-            } else {
+            if (!doAnim) {
+                topBox.setPivotX(isLeft ? 0f : topBox.getWidth());
+                topBox.setPivotY(topBox.getHeight() * 0.5f);
                 topBox.setTranslationY(colDy);
                 topBox.setScaleX(sc);
                 topBox.setScaleY(sc);
@@ -2988,14 +3390,9 @@ public class StatusBarController {
             botBox.setVisibility(View.VISIBLE);
             botBox.setAlpha(1f);
             updateRowBoxMargins(botBox, isLeft, useColumnDualRow ? colM : 0, 0);
-            botBox.setPivotX(isLeft ? 0f : botBox.getWidth());
-            botBox.setPivotY(botBox.getHeight() * 0.5f);
-            if (doAnim) {
-                botBox.setTranslationY(colDy + dp(8f));
-                botBox.animate().translationY(colDy).scaleX(sc).scaleY(sc)
-                    .setDuration(220L).setInterpolator(COLLAPSE_INTERP)
-                    .setUpdateListener(a -> invalidateKeyguardMirror()).start();
-            } else {
+            if (!doAnim) {
+                botBox.setPivotX(isLeft ? 0f : botBox.getWidth());
+                botBox.setPivotY(botBox.getHeight() * 0.5f);
                 botBox.setTranslationY(colDy);
                 botBox.setScaleX(sc);
                 botBox.setScaleY(sc);
@@ -3006,46 +3403,149 @@ public class StatusBarController {
             botBox.setVisibility(View.VISIBLE);
             updateRowBoxMargins(topBox, isLeft, useColumnDualRow ? r1M : 0, 0);
             updateRowBoxMargins(botBox, isLeft, useColumnDualRow ? r2M : 0, useColumnDualRow ? rGap : 0);
-            topBox.setPivotX(isLeft ? 0f : topBox.getWidth());
-            topBox.setPivotY(topBox.getHeight() * 0.5f);
-            botBox.setPivotX(isLeft ? 0f : botBox.getWidth());
-            botBox.setPivotY(botBox.getHeight() * 0.5f);
-
-            if (doAnim) {
-                if (prevState == 1) {
-                    topBox.setTranslationY(r1Dy + dp(8f));
-                    topBox.animate().translationY(r1Dy).scaleX(1f).scaleY(1f)
-                        .setDuration(220L).setInterpolator(COLLAPSE_INTERP)
-                        .setUpdateListener(a -> invalidateKeyguardMirror()).start();
-                    botBox.setAlpha(0f);
-                    botBox.setScaleX(1f);
-                    botBox.setScaleY(1f);
-                    botBox.setTranslationY(r2Dy + dp(4f));
-                    botBox.animate().alpha(1f).translationY(r2Dy)
-                        .setDuration(190L).setInterpolator(COLLAPSE_INTERP).start();
-                } else if (prevState == 2) {
-                    botBox.setTranslationY(r2Dy - dp(8f));
-                    botBox.animate().translationY(r2Dy).scaleX(1f).scaleY(1f)
-                        .setDuration(220L).setInterpolator(COLLAPSE_INTERP)
-                        .setUpdateListener(a -> invalidateKeyguardMirror()).start();
-                    topBox.setAlpha(0f);
-                    topBox.setScaleX(1f);
-                    topBox.setScaleY(1f);
-                    topBox.setTranslationY(r1Dy - dp(4f));
-                    topBox.animate().alpha(1f).translationY(r1Dy)
-                        .setDuration(190L).setInterpolator(COLLAPSE_INTERP).start();
-                }
-            } else {
+            if (!doAnim) {
                 topBox.setAlpha(1f);
                 topBox.setTranslationY(r1Dy);
-                topBox.setScaleX(1f);
-                topBox.setScaleY(1f);
+                topBox.setScaleX(baseScale);
+                topBox.setScaleY(baseScale);
                 botBox.setAlpha(1f);
                 botBox.setTranslationY(r2Dy);
-                botBox.setScaleX(1f);
-                botBox.setScaleY(1f);
+                botBox.setScaleX(baseScale);
+                botBox.setScaleY(baseScale);
             }
         }
+
+        if (!doAnim) return;
+
+        final View anchorParent = topBox.getParent() instanceof View ? (View) topBox.getParent() : topBox;
+        final ViewTreeObserver vto = anchorParent.getViewTreeObserver();
+        if (!vto.isAlive()) return;
+        final long dur = cfg.animDuration;
+        final long fadeDur = Math.max(150L, Math.round(dur * 0.84f));
+
+        vto.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                ViewTreeObserver cv = anchorParent.getViewTreeObserver();
+                if (cv.isAlive()) cv.removeOnPreDrawListener(this);
+                int[] curLoc = new int[2];
+
+                if (newState == 1) {
+                    topBox.setPivotX(isLeft ? 0f : topBox.getWidth());
+                    topBox.setPivotY(topBox.getHeight() * 0.5f);
+                    topBox.setTranslationX(0f);
+                    topBox.setTranslationY(colDy);
+                    topBox.setScaleX(baseScale);
+                    topBox.setScaleY(baseScale);
+                    float dx = 0f, dy = -dp(7f);
+                    if (topHadRect && topBox.getHeight() > 0) {
+                        topBox.getLocationOnScreen(curLoc);
+                        float newAnchorX = isLeft ? curLoc[0] : (curLoc[0] + topBox.getWidth() * baseScale);
+                        float newCy = curLoc[1] + topBox.getHeight() * baseScale * 0.5f;
+                        dx = oldTopAnchorX - newAnchorX;
+                        dy = oldTopCy - newCy;
+                    }
+                    topBox.setTranslationX(dx);
+                    topBox.setTranslationY(colDy + dy);
+                    topBox.setScaleX(oldTopSx);
+                    topBox.setScaleY(oldTopSy);
+                    topBox.animate()
+                        .translationX(0f).translationY(colDy).scaleX(sc).scaleY(sc).alpha(1f)
+                        .setDuration(dur).setInterpolator(FLUID_SPRING)
+                        .setUpdateListener(a -> invalidateKeyguardMirror()).start();
+                } else if (newState == 2) {
+                    botBox.setPivotX(isLeft ? 0f : botBox.getWidth());
+                    botBox.setPivotY(botBox.getHeight() * 0.5f);
+                    botBox.setTranslationX(0f);
+                    botBox.setTranslationY(colDy);
+                    botBox.setScaleX(baseScale);
+                    botBox.setScaleY(baseScale);
+                    float dx = 0f, dy = dp(7f);
+                    if (botHadRect && botBox.getHeight() > 0) {
+                        botBox.getLocationOnScreen(curLoc);
+                        float newAnchorX = isLeft ? curLoc[0] : (curLoc[0] + botBox.getWidth() * baseScale);
+                        float newCy = curLoc[1] + botBox.getHeight() * baseScale * 0.5f;
+                        dx = oldBotAnchorX - newAnchorX;
+                        dy = oldBotCy - newCy;
+                    }
+                    botBox.setTranslationX(dx);
+                    botBox.setTranslationY(colDy + dy);
+                    botBox.setScaleX(oldBotSx);
+                    botBox.setScaleY(oldBotSy);
+                    botBox.animate()
+                        .translationX(0f).translationY(colDy).scaleX(sc).scaleY(sc).alpha(1f)
+                        .setDuration(dur).setInterpolator(FLUID_SPRING)
+                        .setUpdateListener(a -> invalidateKeyguardMirror()).start();
+                } else {
+                    topBox.setPivotX(isLeft ? 0f : topBox.getWidth());
+                    topBox.setPivotY(topBox.getHeight() * 0.5f);
+                    botBox.setPivotX(isLeft ? 0f : botBox.getWidth());
+                    botBox.setPivotY(botBox.getHeight() * 0.5f);
+                    if (prevState == 1) {
+                        topBox.setTranslationX(0f);
+                        topBox.setTranslationY(r1Dy);
+                        topBox.setScaleX(baseScale);
+                        topBox.setScaleY(baseScale);
+                        float dx = 0f, dy = dp(7f);
+                        if (topHadRect && topBox.getHeight() > 0) {
+                            topBox.getLocationOnScreen(curLoc);
+                            float newAnchorX = isLeft ? curLoc[0] : (curLoc[0] + topBox.getWidth() * baseScale);
+                            float newCy = curLoc[1] + topBox.getHeight() * baseScale * 0.5f;
+                            dx = oldTopAnchorX - newAnchorX;
+                            dy = oldTopCy - newCy;
+                        }
+                        topBox.setTranslationX(dx);
+                        topBox.setTranslationY(r1Dy + dy);
+                        topBox.setScaleX(oldTopSx);
+                        topBox.setScaleY(oldTopSy);
+                        topBox.animate()
+                            .translationX(0f).translationY(r1Dy).scaleX(baseScale).scaleY(baseScale).alpha(1f)
+                            .setDuration(dur).setInterpolator(FLUID_SPRING)
+                            .setUpdateListener(a -> invalidateKeyguardMirror()).start();
+
+                        botBox.setAlpha(0f);
+                        botBox.setScaleX(baseScale * 0.88f);
+                        botBox.setScaleY(baseScale * 0.88f);
+                        botBox.setTranslationY(r2Dy + dp(5f));
+                        botBox.animate()
+                            .alpha(1f).scaleX(baseScale).scaleY(baseScale).translationY(r2Dy)
+                            .setStartDelay(30L).setDuration(fadeDur).setInterpolator(SOFT_EASE)
+                            .setUpdateListener(a -> invalidateKeyguardMirror()).start();
+                    } else if (prevState == 2) {
+                        botBox.setTranslationX(0f);
+                        botBox.setTranslationY(r2Dy);
+                        botBox.setScaleX(baseScale);
+                        botBox.setScaleY(baseScale);
+                        float dx = 0f, dy = -dp(7f);
+                        if (botHadRect && botBox.getHeight() > 0) {
+                            botBox.getLocationOnScreen(curLoc);
+                            float newAnchorX = isLeft ? curLoc[0] : (curLoc[0] + botBox.getWidth() * baseScale);
+                            float newCy = curLoc[1] + botBox.getHeight() * baseScale * 0.5f;
+                            dx = oldBotAnchorX - newAnchorX;
+                            dy = oldBotCy - newCy;
+                        }
+                        botBox.setTranslationX(dx);
+                        botBox.setTranslationY(r2Dy + dy);
+                        botBox.setScaleX(oldBotSx);
+                        botBox.setScaleY(oldBotSy);
+                        botBox.animate()
+                            .translationX(0f).translationY(r2Dy).scaleX(baseScale).scaleY(baseScale).alpha(1f)
+                            .setDuration(dur).setInterpolator(FLUID_SPRING)
+                            .setUpdateListener(a -> invalidateKeyguardMirror()).start();
+
+                        topBox.setAlpha(0f);
+                        topBox.setScaleX(baseScale * 0.88f);
+                        topBox.setScaleY(baseScale * 0.88f);
+                        topBox.setTranslationY(r1Dy - dp(5f));
+                        topBox.animate()
+                            .alpha(1f).scaleX(baseScale).scaleY(baseScale).translationY(r1Dy)
+                            .setStartDelay(30L).setDuration(fadeDur).setInterpolator(SOFT_EASE)
+                            .setUpdateListener(a -> invalidateKeyguardMirror()).start();
+                    }
+                }
+                return true;
+            }
+        });
     }
 
     private void updateRowBoxMargins(LinearLayout box, boolean isLeft, int horizMargin, int topMargin) {
@@ -3061,17 +3561,18 @@ public class StatusBarController {
         if (changed) box.setLayoutParams(lp);
     }
 
-    private LinearLayout buildHorizontalRow(View leftBox, View rightBox, int camW, float leftW, float rightW, boolean includeCenter) {
+    private LinearLayout buildHorizontalRow(View leftBox, View rightBox, int camW, float leftW, float rightW, boolean includeCenter, List<String> centerSlots) {
         LinearLayout row = new LinearLayout(app);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setClipChildren(true);
         row.setClipToPadding(true);
-        assembleRowWithCamera(row, leftBox, rightBox, camW, leftW, rightW, includeCenter);
+        assembleRowWithCamera(row, leftBox, rightBox, camW, leftW, rightW, includeCenter, centerSlots);
         return row;
     }
 
-    private void assembleRowWithCamera(LinearLayout row, View leftView, View rightView, int camW, float leftW, float rightW, boolean includeCenter) {
+    private void assembleRowWithCamera(LinearLayout row, View leftView, View rightView, int camW, float leftW, float rightW, boolean includeCenter, List<String> centerSlots) {
+        boolean hasCenter = includeCenter && centerSlots != null && !centerSlots.isEmpty();
         if ("left".equals(cfg.cameraLocation) && camW > 0) {
             row.addView(new Space(app), new LinearLayout.LayoutParams(camW, ViewGroup.LayoutParams.MATCH_PARENT));
         }
@@ -3079,13 +3580,13 @@ public class StatusBarController {
         row.addView(leftView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, leftW));
 
         if ("center".equals(cfg.cameraLocation) && camW > 0) {
-            if (includeCenter && !cfg.center.isEmpty() && cfg.showCenterWhenIsland) {
+            if (hasCenter && cfg.showCenterWhenIsland) {
                 detachFromParent(centerBox);
                 row.addView(centerBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
             } else {
                 row.addView(new Space(app), new LinearLayout.LayoutParams(camW, ViewGroup.LayoutParams.MATCH_PARENT));
             }
-        } else if (includeCenter && !cfg.center.isEmpty()) {
+        } else if (hasCenter) {
             detachFromParent(centerBox);
             row.addView(centerBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
@@ -3099,7 +3600,7 @@ public class StatusBarController {
 
     private int computeCameraWidthPx() {
         if ("none".equals(cfg.cameraLocation) || cfg.cameraWidth <= 0) return 0;
-        if (isLandscape && ("auto_single".equals(cfg.landscapeMode) || "no_cam_gap".equals(cfg.landscapeMode))) {
+        if (isLandscape && ("custom".equals(cfg.landscapeMode) || "auto_single".equals(cfg.landscapeMode) || "no_cam_gap".equals(cfg.landscapeMode))) {
             return 0;
         }
         // cameraWidth=80 -> ~34dp (~102px on 480dpi, comfortably framing the 66px physical hole!)
@@ -3115,7 +3616,7 @@ public class StatusBarController {
         int baseGap = dpInt(baseGapDp);
         boolean firstAdded = true;
         for (String slot : slots) {
-            if (!currentLayoutIsThreeRow && cfg.dualRowEnabled && cfg.clockSpan2Rows && "clock".equals(slot)) continue;
+            if (!currentLayoutIsThreeRow && !currentLayoutIsLandscapeCustom && cfg.dualRowEnabled && cfg.clockSpan2Rows && "clock".equals(slot)) continue;
             View v = resolveSlotView(slot);
             if (v != null) {
                 detachFromParent(v);
@@ -3189,7 +3690,7 @@ public class StatusBarController {
                 }
                 return customBatteryView;
             case "notifications":
-                return stockNotifArea;
+                return filteredNotifIconsBox;
             case "status_icons":
                 return filteredStatusIconsBox;
             default:
@@ -3428,33 +3929,134 @@ public class StatusBarController {
     }
 
     /**
-     * Prevents HyperOS NotificationContainerIslandMonitor from collapsing/hiding notification icons
-     * when Dynamic Island appears and islandKeepIcons is enabled.
+     * Mirrors active notification StatusBarIconView drawables into our own lightweight filteredNotifIconsBox.
+     * Completely immune to HyperOS NotificationContainerIslandMonitor, Folme scale/alpha hiding,
+     * HeadsUpAppearanceController fades, and narrow 3-row calculateIconXTranslations() clipping!
      */
-    private void syncNotifIslandBehavior() {
-        if (stockNotifArea == null) return;
-        if (notifIconContainer == null) {
+    private void syncFilteredNotifIcons() {
+        if (filteredNotifIconsBox == null) return;
+        if (notifIconContainer == null && stockNotifArea != null) {
             notifIconContainer = findNotificationIconContainer(stockNotifArea);
         }
-        if (!islandCurrentlyShowing || !cfg.islandKeepIcons) return;
+        if (fullscreenNotifContainer == null && stockFullscreenNotifArea != null) {
+            fullscreenNotifContainer = findNotificationIconContainer(stockFullscreenNotifArea);
+        }
+        Config ac = activeCfg();
 
-        if (stockNotifArea.getVisibility() != View.VISIBLE) stockNotifArea.setVisibility(View.VISIBLE);
-        if (stockNotifArea.getAlpha() < 0.99f) stockNotifArea.setAlpha(1f);
+        float sc = (ac.notifSize / 100f) * (ac.notifScale / 100f);
+        int iconH = dpInt(16.0f * sc);
+        int maxW = dpInt(18.5f * sc);
+        int gap = dpInt(2.2f * sc);
+        boolean colored = ac.notifColored;
+        int monoTint = ac.notifColor != 0 ? ac.notifColor : lastDetectedTint;
+        filteredNotifIconsBox.setTranslationY(dp(ac.notifOffsetY * 0.5f));
 
-        if (notifIconContainer == null) return;
-        if (notifIconContainer.getVisibility() != View.VISIBLE) notifIconContainer.setVisibility(View.VISIBLE);
-        if (notifIconContainer.getAlpha() < 0.99f) notifIconContainer.setAlpha(1f);
-        if (notifIconContainer.getScaleX() < 0.99f) notifIconContainer.setScaleX(1f);
-        if (notifIconContainer.getScaleY() < 0.99f) notifIconContainer.setScaleY(1f);
+        boolean respectOsIslandHide = islandCurrentlyShowing && !cfg.islandKeepIcons;
+        boolean osHidContainer = respectOsIslandHide && (
+            (stockNotifArea != null && (stockNotifArea.getVisibility() != View.VISIBLE || stockNotifArea.getAlpha() <= 0.05f || stockNotifArea.getScaleX() <= 0.05f))
+            || (notifIconContainer != null && (notifIconContainer.getVisibility() != View.VISIBLE || notifIconContainer.getAlpha() <= 0.05f || notifIconContainer.getScaleX() <= 0.05f))
+        );
 
-        ViewGroup.LayoutParams lp = notifIconContainer.getLayoutParams();
-        if (lp != null && lp.width >= 0 && lp.width < dpInt(48f)) {
-            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
-            notifIconContainer.setLayoutParams(lp);
+        List<ImageView> activeSources = new ArrayList<>();
+        if (!osHidContainer) {
+            ViewGroup srcContainer = notifIconContainer;
+            if ((srcContainer == null || srcContainer.getChildCount() == 0) && fullscreenNotifContainer != null && fullscreenNotifContainer.getChildCount() > 0) {
+                srcContainer = fullscreenNotifContainer;
+            }
+            if (srcContainer == null && stockNotifArea instanceof ViewGroup) {
+                srcContainer = (ViewGroup) stockNotifArea;
+            }
+            if (srcContainer != null) {
+                int count = srcContainer.getChildCount();
+                for (int idx = 0; idx < count && activeSources.size() < 6; idx++) {
+                    int i = ac.notifReverseOrder ? (count - 1 - idx) : idx;
+                    View ch = srcContainer.getChildAt(i);
+                    if (!(ch instanceof ImageView)) continue;
+                    String cls = ch.getClass().getSimpleName();
+                    if (cls.contains("Overflow")) continue;
+                    String slot = getSlotName(ch);
+                    if ("overflow".equalsIgnoreCase(slot)) continue;
+
+                    Drawable d = ((ImageView) ch).getDrawable();
+                    if (d == null) continue;
+
+                    // When islandKeepIcons is enabled, rely ONLY on model visibility so Folme / IslandMonitor /
+                    // visibleState=HIDDEN / alpha=0 / scale=0 / offscreen translationX can NEVER hide real icons!
+                    Boolean modelVis = readStatusBarIconModelVisible(ch);
+                    if (modelVis != null && !modelVis) continue;
+
+                    if (respectOsIslandHide) {
+                        if (ch.getVisibility() != View.VISIBLE || ch.getAlpha() <= 0.05f || ch.getScaleX() <= 0.05f) continue;
+                        if (getIconVisibleStateRaw(ch) == 2) continue;
+                    }
+                    activeSources.add((ImageView) ch);
+                }
+            }
         }
 
+        StringBuilder sig = new StringBuilder();
+        sig.append(iconH).append('|').append(gap).append('|').append(colored ? 1 : 0)
+           .append('|').append(colored ? 0 : monoTint).append('|').append(ac.notifReverseOrder ? 1 : 0).append('|');
+        for (int i = 0; i < activeSources.size(); i++) {
+            ImageView src = activeSources.get(i);
+            Drawable d = src.getDrawable();
+            if (d != null) {
+                Object key = d.getConstantState() != null ? d.getConstantState() : d;
+                int tintKey = (colored && src.getImageTintList() != null) ? src.getImageTintList().getDefaultColor() : 0;
+                sig.append(System.identityHashCode(key)).append(':').append(tintKey).append(',');
+            }
+        }
+        String newSig = sig.toString();
+        if (newSig.equals(lastNotifIconsSignature)) {
+            return; // Unchanged -> 0 allocations!
+        }
+        lastNotifIconsSignature = newSig;
+
+        filteredNotifIconsBox.removeAllViews();
+        for (int idx = 0; idx < activeSources.size(); idx++) {
+            ImageView src = activeSources.get(idx);
+            Drawable d = src.getDrawable();
+            if (d == null) continue;
+            Drawable copy = d.getConstantState() != null ? d.getConstantState().newDrawable(app.getResources()).mutate() : d;
+
+            ImageView iv = new ImageView(app);
+            iv.setImageDrawable(copy);
+            iv.setAdjustViewBounds(true);
+            iv.setMaxWidth(maxW);
+            iv.setMaxHeight(iconH);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            if (!colored) {
+                iv.setImageTintList(null);
+                iv.setColorFilter(monoTint, PorterDuff.Mode.SRC_IN);
+            } else {
+                iv.clearColorFilter();
+                iv.setImageTintList(src.getImageTintList());
+            }
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                iconH
+            );
+            lp.gravity = Gravity.CENTER_VERTICAL;
+            if (idx > 0) lp.setMarginStart(gap);
+            filteredNotifIconsBox.addView(iv, lp);
+        }
+        filteredNotifIconsBox.setVisibility(activeSources.isEmpty() ? View.GONE : View.VISIBLE);
+        syncAutoCollapse(true);
+        invalidateKeyguardMirror();
+    }
+
+    /**
+     * Keeps HyperOS NotificationContainerIslandMonitor from suppressing newly arriving notification icons
+     * inside notifIconContainer when Dynamic Island is active and islandKeepIcons is enabled.
+     */
+    private void syncNotifIslandBehavior() {
+        if (!cfg.islandKeepIcons) return;
+        if (notifIconContainer == null && stockNotifArea != null) {
+            notifIconContainer = findNotificationIconContainer(stockNotifArea);
+        }
+        if (notifIconContainer == null) return;
         ensureNotifIslandReflection();
-        boolean needRecalc = false;
         try {
             if (notifInjectField != null) {
                 Object inject = notifInjectField.get(notifIconContainer);
@@ -3473,42 +4075,14 @@ public class StatusBarController {
                         }
                         if (notifMonitorShowingField != null && notifMonitorShowingField.getBoolean(monitor)) {
                             notifMonitorShowingField.setBoolean(monitor, false);
-                            needRecalc = true;
                         }
                         if (notifMonitorWidthField != null && notifMonitorWidthField.getInt(monitor) > 0) {
                             notifMonitorWidthField.setInt(monitor, 0);
-                            needRecalc = true;
                         }
                     }
                 }
             }
-            if (notifActualLayoutWidthField != null) {
-                int actW = notifActualLayoutWidthField.getInt(notifIconContainer);
-                if (actW >= 0) {
-                    notifActualLayoutWidthField.setInt(notifIconContainer, Integer.MIN_VALUE);
-                    needRecalc = true;
-                }
-            }
-            if (needRecalc) {
-                if (notifResetStatesMethod != null) notifResetStatesMethod.invoke(notifIconContainer);
-                if (notifCalcXMethod != null) notifCalcXMethod.invoke(notifIconContainer);
-                if (notifApplyStatesMethod != null) notifApplyStatesMethod.invoke(notifIconContainer);
-            }
         } catch (Throwable ignored) {
-        }
-
-        // Also ensure individual notification StatusBarIconViews weren't left faded/shrunk/hidden by Island animation
-        int shown = 0;
-        for (int i = 0; i < notifIconContainer.getChildCount() && shown < 5; i++) {
-            View ch = notifIconContainer.getChildAt(i);
-            if (!(ch instanceof ImageView) || ((ImageView) ch).getDrawable() == null) continue;
-            ch.animate().cancel();
-            if (ch.getVisibility() != View.VISIBLE) ch.setVisibility(View.VISIBLE);
-            if (ch.getAlpha() < 0.99f) ch.setAlpha(1f);
-            if (ch.getScaleX() < 0.99f) ch.setScaleX(1f);
-            if (ch.getScaleY() < 0.99f) ch.setScaleY(1f);
-            if (getIconVisibleStateRaw(ch) != 0) setIconVisibleStateRaw(ch, 0);
-            shown++;
         }
     }
 
@@ -3703,7 +4277,11 @@ public class StatusBarController {
             weatherSyncManager.pauseForScreenOff();
         }
         currentLayoutIsThreeRow = false;
+        currentLayoutIsLandscapeCustom = false;
+        currentLayoutIsLandscapeStock = false;
         previewIslandForced = false;
+        previewLandscapeForced = false;
+        cancelAllSlotAnimations();
         if (widgets != null) widgets.setThreeRowCompact(false);
         if (batteryBarView != null) {
             detachFromParent(batteryBarView);
@@ -3762,6 +4340,7 @@ public class StatusBarController {
             if (customBatteryView != null) customBatteryView.setTintColor(detected);
             if (weatherAnimView != null) weatherAnimView.setLightBackground(lightBg);
             if (stockBatteryMirrorView != null) stockBatteryMirrorView.refresh();
+            syncFilteredNotifIcons();
             syncFilteredStatusIcons();
             invalidateKeyguardMirror();
         }

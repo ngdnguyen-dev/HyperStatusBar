@@ -11,6 +11,7 @@
     "collapsedScale": 110,
     "collapsedMargin": -1,
     "autoCollapseAnim": true,
+    "animDuration": 320,
     "heightPx": 0,
     "marginTop": 0,
     "marginBottom": 2,
@@ -313,5 +314,36 @@
       "row3Right": ["netspeed", "status_icons"]
     },
     "profile3": {}
+  },
+  "landscape": {
+    "mode": "custom",
+    "dualRow": false,
+    "independentConfig": true,
+    "cutoutAvoid": true,
+    "allowIsland3Row": false,
+    "heightPx": 0,
+    "scale": 100,
+    "marginTop": 0,
+    "marginBottom": 0,
+    "marginHoriz": 10,
+    "row1MarginLeft": 8,
+    "row1MarginRight": 8,
+    "row2MarginLeft": 6,
+    "row2MarginRight": 6,
+    "row1OffsetY": 0,
+    "row2OffsetY": 0,
+    "rowGap": 0,
+    "slotGap": 3,
+    "leftRatio": 50,
+    "autoCollapseLeft": true,
+    "autoCollapseRight": false,
+    "layout": {
+      "topLeft": ["clock", "date", "notifications"],
+      "bottomLeft": [],
+      "topRight": ["status_icons", "netspeed", "wifi", "mobile", "battery"],
+      "bottomRight": [],
+      "center": []
+    },
+    "profile": {}
   }
 }

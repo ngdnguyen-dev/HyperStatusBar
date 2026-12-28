@@ -138,7 +138,11 @@ public class WeatherSyncManager {
         if (c.weatherShow || (c.weatherAnimEnabled && "auto".equals(c.weatherAnimStyle))) return true;
         if (c.islandIndependentConfig && c.threeRowConfig != null && c.threeRowConfig != c) {
             Config c3 = c.threeRowConfig;
-            return c3.weatherShow || (c3.weatherAnimEnabled && "auto".equals(c3.weatherAnimStyle));
+            if (c3.weatherShow || (c3.weatherAnimEnabled && "auto".equals(c3.weatherAnimStyle))) return true;
+        }
+        if (c.landscapeIndependentConfig && c.landscapeConfig != null && c.landscapeConfig != c) {
+            Config cl = c.landscapeConfig;
+            if (cl.weatherShow || (cl.weatherAnimEnabled && "auto".equals(cl.weatherAnimStyle))) return true;
         }
         return false;
     }
