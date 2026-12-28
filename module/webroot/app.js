@@ -145,9 +145,9 @@ const DEFAULT_CONFIG = {
   },
   landscape: {
     mode: "custom",
-    dualRow: false,
+    dualRow: true,
     independentConfig: true,
-    cutoutAvoid: true,
+    cutoutAvoid: false,
     allowIsland3Row: false,
     heightPx: 0,
     scale: 100,
@@ -166,10 +166,10 @@ const DEFAULT_CONFIG = {
     autoCollapseLeft: true,
     autoCollapseRight: false,
     layout: {
-      topLeft: ["clock", "date", "notifications"],
-      bottomLeft: [],
-      topRight: ["status_icons", "netspeed", "wifi", "mobile", "battery"],
-      bottomRight: [],
+      topLeft: ["clock", "date"],
+      bottomLeft: ["notifications"],
+      topRight: ["status_icons", "wifi", "mobile", "battery"],
+      bottomRight: ["temp_info", "power_info", "netspeed"],
       center: []
     },
     profile: {}
@@ -177,10 +177,10 @@ const DEFAULT_CONFIG = {
 };
 
 const DEFAULT_LANDSCAPE_LAYOUT = {
-  topLeft: ["clock", "date", "notifications"],
-  bottomLeft: [],
-  topRight: ["status_icons", "netspeed", "wifi", "mobile", "battery"],
-  bottomRight: [],
+  topLeft: ["clock", "date"],
+  bottomLeft: ["notifications"],
+  topRight: ["status_icons", "wifi", "mobile", "battery"],
+  bottomRight: ["temp_info", "power_info", "netspeed"],
   center: []
 };
 
@@ -1030,12 +1030,11 @@ function renderLivePreview() {
   // Lề trên/dưới + lề riêng cho từng dòng (Hàng 1 & Hàng 2) + khoảng cách & dịch chuyển dọc
   const useLandCustom = isLandPv && land.mode === "custom";
   const baseH = Math.round((want3RowPv ? (isl.marginHoriz || 0) : (useLandCustom ? (land.marginHoriz ?? 10) : (cfg.dualRow.marginHoriz || 0))) * 0.4);
-  const landCutLeft = (isLandPv && land.cutoutAvoid !== false) ? 20 : 0;
   const topMVal = want3RowPv ? (isl.marginTop ?? 1) : (useLandCustom ? (land.marginTop || 0) : (cfg.dualRow.marginTop || 0));
   const botMVal = want3RowPv ? (isl.marginBottom ?? 1) : (useLandCustom ? (land.marginBottom || 0) : (cfg.dualRow.marginBottom ?? 2));
   const padTop = Math.round(topMVal * 0.35) + (c.battery.barEnabled && c.battery.barStyle !== "bottom" ? c.battery.barThickness + 1 : 0);
   const padBot = Math.round(botMVal * 0.35) + (c.battery.barEnabled && c.battery.barStyle === "bottom" ? c.battery.barThickness + 1 : 0);
-  content.style.padding = `${padTop}px ${baseH}px ${padBot}px ${baseH + landCutLeft}px`;
+  content.style.padding = `${padTop}px ${baseH}px ${padBot}px ${baseH}px`;
   if (c.style && c.style.textShadow) {
     const a = Math.max(0.18, Math.min(0.92, (c.style.shadowStrength || 60) / 100)).toFixed(2);
     content.style.textShadow = pvLightMode ? `0 1px 2px rgba(255,255,255,${a})` : `0 1px 2.5px rgba(0,0,0,${a})`;
@@ -1115,11 +1114,9 @@ function renderLivePreview() {
     return `<div class="pv-row" style="padding-left:${pL}px;padding-right:${pR}px;${extraStyle}">${mid}</div>`;
   };
 
-  // Vẽ đúng 1 nốt ruồi camera duy nhất tại vị trí thật (hoặc bên cạnh trái khi xem trước Máy ngang)
+  // Vẽ đúng 1 nốt ruồi camera duy nhất tại vị trí thật (màn hình ngang không có camera trên thanh trạng thái!)
   let singleCamDot = "";
-  if (isLandPv && land.cutoutAvoid !== false) {
-    singleCamDot = `<div class="pv-cam-dot" title="Cụm camera bên cạnh khi xoay ngang" style="position:absolute;top:50%;left:6px;transform:translateY(-50%);z-index:4;pointer-events:none;"></div>`;
-  } else if (!isLandPv && cfg.dualRow.cameraLocation !== "none" && camW > 0) {
+  if (!isLandPv && cfg.dualRow.cameraLocation !== "none" && camW > 0) {
     const posStyle = cfg.dualRow.cameraLocation === "left"
       ? `left:${padH + Math.round(camW / 2)}px;`
       : (cfg.dualRow.cameraLocation === "right"
@@ -1716,7 +1713,7 @@ function renderBoard() {
   const midTag = document.getElementById("boardHeadMid");
   if (midTag) {
     midTag.classList.toggle("hidden", !isLand);
-    midTag.textContent = showRow2 ? "📱 MÁY NGANG (2H)" : "📱 MÁY NGANG (1H)";
+    midTag.textContent = showRow2 ? "📱 NGANG • 2 HÀNG ⇄" : "📱 NGANG • 1 HÀNG ⇄";
   }
   document.getElementById("boardRow2Div")?.classList.toggle("hidden", !showRow2);
   document.getElementById("boardRow2Wrap")?.classList.toggle("hidden", !showRow2);
@@ -2069,6 +2066,19 @@ function renderAll() {
   ensureProfile3();
   ensureLandscapeProfile();
   document.getElementById("masterEnabled").checked = !!cfg.enabled;
+  const isLand = editingProfile === "landscape";
+  const hDual = document.getElementById("homeDualRowToggle");
+  if (hDual) hDual.checked = isLand ? !!cfg.landscape.dualRow : !!cfg.dualRow.enabled;
+  const hDualTitle = document.getElementById("homeDualRowTitle");
+  if (hDualTitle) hDualTitle.textContent = isLand ? "Thanh trạng thái 2 hàng (Máy ngang)" : "Thanh trạng thái 2 hàng";
+  const hDualSub = document.getElementById("homeDualRowSub");
+  if (hDualSub) hDualSub.textContent = isLand
+    ? "Bật bố cục 2 dòng riêng cho màn hình ngang (Tắt = 1 hàng gọn)"
+    : "Bật bố cục 2 dòng trên/dưới tuỳ biến hoàn toàn";
+  const hAc = document.getElementById("homeAutoCollapseToggle");
+  if (hAc) hAc.checked = isLand ? !!cfg.landscape.autoCollapseLeft : !!cfg.dualRow.autoCollapseLeft;
+  const hAcTitle = document.getElementById("homeAutoCollapseTitle");
+  if (hAcTitle) hAcTitle.textContent = isLand ? "Tự thu gọn 1 hàng Bên trái (Máy ngang)" : "Tự thu gọn 1 hàng bên trái khi trống";
   document.querySelectorAll("[data-path]").forEach((el) => {
     const v = getPath(cfg, effectivePath(el.dataset.path));
     if (el.type === "checkbox") el.checked = !!v;
@@ -2507,6 +2517,37 @@ function bindAll() {
     scheduleLiveSync(true, false, 0);
   };
 
+  document.getElementById("boardHeadMid")?.addEventListener("click", () => {
+    if (editingProfile !== "landscape") return;
+    ensureLandscapeProfile();
+    cfg.landscape.dualRow = !cfg.landscape.dualRow;
+    renderAll();
+    scheduleLiveSync(true, false, 0);
+    showToast(cfg.landscape.dualRow ? "Máy ngang: Đã bật bố cục 2 hàng!" : "Máy ngang: Đã chuyển sang 1 hàng gọn!");
+  });
+
+  document.getElementById("homeDualRowToggle")?.addEventListener("change", (e) => {
+    if (editingProfile === "landscape") {
+      ensureLandscapeProfile();
+      cfg.landscape.dualRow = e.target.checked;
+    } else {
+      cfg.dualRow.enabled = e.target.checked;
+    }
+    renderAll();
+    scheduleLiveSync(true, false, 0);
+  });
+
+  document.getElementById("homeAutoCollapseToggle")?.addEventListener("change", (e) => {
+    if (editingProfile === "landscape") {
+      ensureLandscapeProfile();
+      cfg.landscape.autoCollapseLeft = e.target.checked;
+    } else {
+      cfg.dualRow.autoCollapseLeft = e.target.checked;
+    }
+    renderAll();
+    scheduleLiveSync(true, false, 0);
+  });
+
   document.querySelectorAll("[data-path]").forEach((el) => {
     const p = el.dataset.path;
     const ev = (el.type === "range" || el.type === "text") ? "input" : "change";
@@ -2534,7 +2575,9 @@ function bindAll() {
       const demoClock = (p === "clock.digitsAnim");
       const refreshWeather = (p === "weather.source" || p === "weather.autoSync" || p === "weather.city");
       if (p === "weather.unit") renderWeatherLiveCard();
-      if (p === "landscape.dualRow") renderBoard();
+      if (p === "landscape.dualRow" || p === "landscape.autoCollapseLeft" || p === "dualRow.autoCollapseLeft") {
+        renderAll();
+      }
       if (p === "landscape.mode") {
         cfg.dualRow.landscapeMode = val;
       }

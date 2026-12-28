@@ -317,9 +317,9 @@
   },
   "landscape": {
     "mode": "custom",
-    "dualRow": false,
+    "dualRow": true,
     "independentConfig": true,
-    "cutoutAvoid": true,
+    "cutoutAvoid": false,
     "allowIsland3Row": false,
     "heightPx": 0,
     "scale": 100,
@@ -338,10 +338,10 @@
     "autoCollapseLeft": true,
     "autoCollapseRight": false,
     "layout": {
-      "topLeft": ["clock", "date", "notifications"],
-      "bottomLeft": [],
-      "topRight": ["status_icons", "netspeed", "wifi", "mobile", "battery"],
-      "bottomRight": [],
+      "topLeft": ["clock", "date"],
+      "bottomLeft": ["notifications"],
+      "topRight": ["status_icons", "wifi", "mobile", "battery"],
+      "bottomRight": ["temp_info", "power_info", "netspeed"],
       "center": []
     },
     "profile": {}

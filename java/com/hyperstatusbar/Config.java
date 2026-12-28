@@ -329,9 +329,9 @@ public class Config {
     public Config threeRowConfig = null;
 
     // Independent Landscape Mode (Chế độ màn hình ngang riêng biệt)
-    public boolean landscapeDualRow = false;
+    public boolean landscapeDualRow = true;
     public boolean landscapeIndependentConfig = true;
-    public boolean landscapeCutoutAvoid = true;
+    public boolean landscapeCutoutAvoid = false;
     public boolean landscapeAllowIsland3Row = false;
     public int landscapeHeightPx = 0; // 0 = native landscape height
     public int landscapeScale = 100;  // 65..125 (%)
@@ -349,10 +349,10 @@ public class Config {
     public int landscapeLeftRatio = 50;
     public boolean landscapeAutoCollapseLeft = true;
     public boolean landscapeAutoCollapseRight = false;
-    public List<String> landscapeTopLeft = new ArrayList<>(Arrays.asList("clock", "date", "notifications"));
-    public List<String> landscapeBottomLeft = new ArrayList<>();
-    public List<String> landscapeTopRight = new ArrayList<>(Arrays.asList("status_icons", "netspeed", "wifi", "mobile", "battery"));
-    public List<String> landscapeBottomRight = new ArrayList<>();
+    public List<String> landscapeTopLeft = new ArrayList<>(Arrays.asList("clock", "date"));
+    public List<String> landscapeBottomLeft = new ArrayList<>(Arrays.asList("notifications"));
+    public List<String> landscapeTopRight = new ArrayList<>(Arrays.asList("status_icons", "wifi", "mobile", "battery"));
+    public List<String> landscapeBottomRight = new ArrayList<>(Arrays.asList("temp_info", "power_info", "netspeed"));
     public List<String> landscapeCenter = new ArrayList<>();
 
     // Completely independent resolved Config for Landscape mode (merged from root + landscape.profile)

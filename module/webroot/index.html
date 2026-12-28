@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
-  <link rel="stylesheet" href="style.css?v=330" />
+  <link rel="stylesheet" href="style.css?v=331" />
 </head>
 <body>
   <!-- Thanh tiêu đề cố định -->
@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">3.3.0</span>
+        <span class="ver-pill">3.3.1</span>
       </div>
     </div>
     <div class="top-actions">
@@ -78,7 +78,7 @@
       <div class="board-card" id="homeBoard2Card">
         <div class="board-headers">
           <span id="boardHeadLeft">Bên trái</span>
-          <span id="boardHeadMid" class="board-land-tag hidden">📱 MÁY NGANG</span>
+          <button type="button" id="boardHeadMid" class="board-land-tag hidden" title="Chạm để đổi nhanh 1 hàng ↔ 2 hàng ở Máy ngang">📱 NGANG • 2 HÀNG ⇄</button>
           <span id="boardHeadRight">Bên phải</span>
         </div>
         <div class="board-grid" id="dragBoard">
@@ -110,22 +110,22 @@
         <div class="row-item">
           <div class="item-icon">⊞</div>
           <div class="item-text">
-            <b>Thanh trạng thái 2 hàng</b>
-            <small>Bật bố cục 2 dòng trên/dưới tuỳ biến hoàn toàn</small>
+            <b id="homeDualRowTitle">Thanh trạng thái 2 hàng</b>
+            <small id="homeDualRowSub">Bật bố cục 2 dòng trên/dưới tuỳ biến hoàn toàn</small>
           </div>
           <label class="switch">
-            <input type="checkbox" data-path="dualRow.enabled" />
+            <input type="checkbox" id="homeDualRowToggle" />
             <span class="slider"></span>
           </label>
         </div>
         <div class="row-item">
           <div class="item-icon">↕</div>
           <div class="item-text">
-            <b>Tự thu gọn 1 hàng bên trái khi trống</b>
+            <b id="homeAutoCollapseTitle">Tự thu gọn 1 hàng bên trái khi trống</b>
             <small>Hết thông báo / dòng dưới trống tự gộp 1 hàng căn giữa; có lại tự tách 2 hàng (tuỳ chỉnh sâu trong Kích thước)</small>
           </div>
           <label class="switch">
-            <input type="checkbox" data-path="dualRow.autoCollapseLeft" />
+            <input type="checkbox" id="homeAutoCollapseToggle" />
             <span class="slider"></span>
           </label>
         </div>
@@ -705,8 +705,8 @@
         <div class="row-item">
           <div class="item-icon sm">◎</div>
           <div class="item-text">
-            <b>Tự động né cụm camera trái / phải (90° ↔ 270°)</b>
-            <small>Đọc chuẩn vùng DisplayCutout khi xoay ngang trái hoặc phải để icon không bao giờ bị nốt ruồi che</small>
+            <b>Tự né lề an toàn DisplayCutout (chỉ máy có cam sát góc)</b>
+            <small>Mặc định Tắt vì máy đục lỗ giữa không có camera trên thanh trạng thái khi xoay ngang; chỉ bật nếu máy bạn có cụm cam lệch sát góc trên</small>
           </div>
           <label class="switch"><input type="checkbox" data-path="landscape.cutoutAvoid" /><span class="slider"></span></label>
         </div>
@@ -1631,6 +1631,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=330"></script>
+  <script src="app.js?v=331"></script>
 </body>
 </html>

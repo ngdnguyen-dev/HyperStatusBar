@@ -1,5 +1,12 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v3.3.1 (2026-12-29)
+### Tinh chỉnh chế độ Màn hình ngang (Landscape) chuẩn thực tế & hỗ trợ 2 hàng ngay tại Trang chính
+- **Bỏ chấm camera giả trên thanh xem trước Màn hình ngang** và tắt mặc định `landscape.cutoutAvoid` (vì trên máy đục lỗ giữa, khi xoay ngang cụm camera nằm giữa cạnh trái/phải chứ không nằm trên thanh trạng thái phía trên, giúp thanh ngang tràn đều đẹp 2 mép).
+- **Mặc định hỗ trợ sẵn 2 hàng khi xoay ngang (`landscape.dualRow = true`)**, đồng thời công tắc **Thanh trạng thái 2 hàng** & **Tự thu gọn 1 hàng** ngay tại Trang chính (cùng nút **`📱 NGANG • 2 HÀNG ⇄`** trên bảng kéo thả) tự động đổi trực tiếp 1 hàng ↔ 2 hàng riêng cho chế độ Máy ngang!
+
+---
+
 ## v3.3.0 (2026-12-29)
 ### Sửa triệt để ẩn icon thông báo khi hiện Đảo, Hiệu ứng lướt mượt FLIP (2↔1 / 2↔3) & Hồ sơ Máy ngang độc lập!
 - **Sửa triệt để lỗi icon thông báo thỉnh thoảng bị ẩn khi hiện Dynamic Island**:
