@@ -1,5 +1,18 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v3.3.2 (2026-12-29)
+### Sửa triệt để lỗi lệch hàng ngẫu nhiên khi chuyển 2↔3 dòng & lỗi cả thanh bị giật/dịch khi đứng yên!
+- **Sửa tận gốc lỗi lệch dọc ngẫu nhiên (`lúc ít lúc nhiều`) khi chuyển 2↔3 dòng**:
+  - Trước đây khi Đảo linh động đang mở và thay đổi độ rộng (`boundsChanged`), animation FLIP bị ngắt giữa chừng khiến `getTranslationY()` bị chốt luôn ở toạ độ đang bay làm vị trí đích vĩnh viễn!
+  - Nay tính trực tiếp toạ độ đích chuẩn xác từ cấu hình (`getConfiguredSlotOffsetY()`), đặt lại sạch trong `cancelAllSlotAnimations()`, chốt cứng `.withEndAction(...)` và không bao giờ cắt ngang FLIP khi Đảo đổi độ rộng — **0.0px sai lệch ở mọi lần chuyển**!
+- **Sửa triệt để lỗi cả thanh trạng thái đột ngột dịch/khựng nhẹ khi đang đứng yên**:
+  - Bỏ chạy lại FLIP toàn thanh mỗi khi Đảo nhích độ rộng (chỉ cập nhật nhẹ tường giới hạn khi chênh `≥ 24px`, hạ tần suất kiểm tra Đảo lúc ổn định từ 120Hz xuống 5Hz).
+  - Không xoá trắng chữ ký icon ở các nhịp `postSync` (0 layout thừa nếu icon không đổi).
+  - Bổ sung bộ khoá padding & chống dịch chống lưu ảnh (`translationX/Y = 0`) trực tiếp trên `OnPreDrawListener` của `status_bar_icons` giúp loại bỏ hoàn toàn hiện tượng cả thanh giật 1 nhịp rồi bật lại!
+- **Nâng cấp `AnchoredRowLayout`**: cập nhật tâm thu phóng `pivotX/Y` đồng bộ ngay trong `onSizeChanged()` thay vì trễ 1 khung hình sau `layout()`, giúp cụm bên phải ở chế độ 3 dòng không bao giờ bị nhảy ngang khi tốc độ mạng / mA đổi độ dài.
+
+---
+
 ## v3.3.1 (2026-12-29)
 ### Tinh chỉnh chế độ Màn hình ngang (Landscape) chuẩn thực tế & hỗ trợ 2 hàng ngay tại Trang chính
 - **Bỏ chấm camera giả trên thanh xem trước Màn hình ngang** và tắt mặc định `landscape.cutoutAvoid` (vì trên máy đục lỗ giữa, khi xoay ngang cụm camera nằm giữa cạnh trái/phải chứ không nằm trên thanh trạng thái phía trên, giúp thanh ngang tràn đều đẹp 2 mép).
