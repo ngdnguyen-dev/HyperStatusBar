@@ -119,6 +119,9 @@ public class Config {
     public int clockSize = 13;
     public int clockSpacing = 2;
     public int clockColor = 0xFF2196F3;
+    public boolean clockGradient = false;
+    public int clockColor2 = 0xFF64FFDA;
+    public String clockGradientAngle = "horiz"; // horiz, diag, vert, aurora
     public String clockFont = "bold";
     public boolean clockShowSeconds = false;
     public boolean clock24h = true;
@@ -511,6 +514,9 @@ public class Config {
                 c.clockSize = clamp(clk.optInt("size", c.clockSize), 8, 24);
                 c.clockSpacing = clamp(clk.optInt("spacing", c.clockSpacing), 0, 30);
                 c.clockColor = parseColor(clk.optString("color", ""), c.clockColor);
+                c.clockGradient = clk.optBoolean("gradient", c.clockGradient);
+                c.clockColor2 = parseColor(clk.optString("color2", ""), c.clockColor2);
+                c.clockGradientAngle = clk.optString("gradientAngle", c.clockGradientAngle);
                 c.clockFont = clk.optString("font", clk.optBoolean("bold", true) ? "bold" : "default");
                 c.clockShowSeconds = clk.optBoolean("showSeconds", c.clockShowSeconds);
                 c.clock24h = clk.optBoolean("format24h", c.clock24h);

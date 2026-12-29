@@ -1,5 +1,15 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v3.4.0 (2026-12-29)
+### Đồng hồ Gradient 2 màu liền mạch chuẩn iOS / HyperOS (mượt ngay cả lúc lật số)!
+- **Nâng cấp `RollingClockView` hỗ trợ Gradient toàn chuỗi (`clock.gradient`, `clock.color2`, `clock.gradientAngle`)**:
+  - Tổng hợp trực tiếp 1 dải `LinearGradient` toàn chiều rộng đồng hồ qua `dispatchDraw` (`saveLayer` + `PorterDuff.Mode.SRC_IN`) kèm lớp bóng chữ tách biệt, giúp cả chuỗi `HH:MM:SS` chuyển sắc liền mạch không vết nối trên mọi phiên bản Android (kể cả Android 17 / HyperOS 4) — mượt ngay khi từng chữ số đang trượt/lật/phóng nảy mỗi giây!
+  - Hỗ trợ **4 hướng chuyển sắc**: *Ngang (Trái → Phải)*, *Chéo 45° (Chuẩn iOS / HyperOS)*, *Dọc (Trên → Dưới)*, và *Cực quang 3 nhịp (Aurora)*.
+  - Tự động tích hợp với **Tự cân bằng tương phản trên nền sáng (`smartContrast`)** và **Bóng chữ mềm (`textShadow`)**.
+  - Lưu độc lập cho cả **3 hồ sơ** (`2 dòng`, `3 dòng`, `Máy ngang`) + xem trước 1:1 trực quan + **6 nút chọn mẫu Gradient 1 chạm** ngay trong mục *Đồng hồ*!
+
+---
+
 ## v3.3.2 (2026-12-29)
 ### Sửa triệt để lỗi lệch hàng ngẫu nhiên khi chuyển 2↔3 dòng & lỗi cả thanh bị giật/dịch khi đứng yên!
 - **Sửa tận gốc lỗi lệch dọc ngẫu nhiên (`lúc ít lúc nhiều`) khi chuyển 2↔3 dòng**:

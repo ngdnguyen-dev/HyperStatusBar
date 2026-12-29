@@ -70,7 +70,8 @@ const DEFAULT_CONFIG = {
     color100: "#FF00E676", insideTextColor: "#FF000000"
   },
   clock: {
-    show: true, size: 13, spacing: 2, color: "#FF2196F3", font: "bold",
+    show: true, size: 13, spacing: 2, color: "#FF2196F3",
+    gradient: false, color2: "#FF64FFDA", gradientAngle: "horiz", font: "bold",
     showSeconds: false, format24h: true, leadingZero: false, blinkingColon: false,
     digitsAnim: "move_down", offsetY: 0
   },
@@ -859,6 +860,15 @@ function renderSlotPreview(slot, baseTint, compact1Line = false, c = cfg) {
       const col = argbToCss(c.clock.color, baseTint);
       const dy = (c.clock.offsetY || 0) * 0.5;
       const pad = (c.clock.spacing || 0) * 0.25;
+      if (c.clock.gradient) {
+        const col2 = argbToCss(c.clock.color2, col);
+        const ang = c.clock.gradientAngle || "horiz";
+        const bgGrad = ang === "diag" ? `linear-gradient(135deg,${col},${col2})`
+          : (ang === "vert" ? `linear-gradient(180deg,${col},${col2})`
+          : (ang === "aurora" ? `linear-gradient(110deg,${col},${col2},${col})`
+          : `linear-gradient(90deg,${col},${col2})`));
+        return `<span class="pv-item pv-clock-el pv-grad-text" style="font-size:${c.clock.size}px;${fontStyleCss(c.clock.font)}background:${bgGrad};transform:translateY(${dy}px);padding:0 ${pad}px;">${formatPreviewClock(c)}</span>`;
+      }
       return `<span class="pv-item pv-clock-el" style="font-size:${c.clock.size}px;color:${col};${fontStyleCss(c.clock.font)}transform:translateY(${dy}px);padding:0 ${pad}px;">${formatPreviewClock(c)}</span>`;
     }
     case "date": {
@@ -2624,6 +2634,19 @@ function bindAll() {
       setPath(cfg, effectivePath("customText.text"), btn.dataset.ctext);
       renderAll();
       scheduleLiveSync(true, false, 0);
+    };
+  });
+
+  document.querySelectorAll("[data-clkgrad]").forEach((btn) => {
+    btn.onclick = () => {
+      const [c1, c2, ang] = btn.dataset.clkgrad.split("|");
+      setPath(cfg, effectivePath("clock.gradient"), true);
+      setPath(cfg, effectivePath("clock.color"), c1);
+      setPath(cfg, effectivePath("clock.color2"), c2);
+      setPath(cfg, effectivePath("clock.gradientAngle"), ang || "horiz");
+      renderAll();
+      scheduleLiveSync(true, false, 0);
+      showToast("Đã áp dụng mẫu Đồng hồ Gradient!");
     };
   });
 

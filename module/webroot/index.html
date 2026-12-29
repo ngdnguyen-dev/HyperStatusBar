@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
-  <link rel="stylesheet" href="style.css?v=332" />
+  <link rel="stylesheet" href="style.css?v=340" />
 </head>
 <body>
   <!-- Thanh tiêu đề cố định -->
@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">3.3.2</span>
+        <span class="ver-pill">3.4.0</span>
       </div>
     </div>
     <div class="top-actions">
@@ -892,7 +892,29 @@
         <div class="row-item"><div class="item-icon sm">🕒</div><div class="item-text"><b>Hiện đồng hồ</b></div><label class="switch"><input type="checkbox" data-path="clock.show" /><span class="slider"></span></label></div>
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">Aa</div><span>Cỡ chữ đồng hồ</span><b class="val" data-val="clock.size">13</b></div><input type="range" min="8" max="22" step="1" data-path="clock.size" /></div>
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách lề ngang</span><b class="val" data-val="clock.spacing">4</b></div><input type="range" min="0" max="30" step="1" data-path="clock.spacing" /></div>
-        <div class="row-item color-row" data-pick="clock.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chữ đồng hồ</b><small data-hex="clock.color"></small></div><div class="swatch" data-swatch="clock.color"></div></div>
+        <div class="row-item color-row" data-pick="clock.color"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu chính (hoặc Màu bắt đầu Gradient)</b><small data-hex="clock.color"></small></div><div class="swatch" data-swatch="clock.color"></div></div>
+        <div class="row-item"><div class="item-icon sm">🌈</div><div class="item-text"><b>Đồng hồ Gradient 2 màu mượt mà</b><small>Chuyển sắc liền mạch cả chuỗi giờ:phút:giây ngay cả lúc đang chạy hiệu ứng lật số</small></div><label class="switch"><input type="checkbox" data-path="clock.gradient" /><span class="slider"></span></label></div>
+        <div class="row-item color-row" data-pick="clock.color2"><div class="item-icon sm">🎨</div><div class="item-text"><b>Màu kết thúc Gradient</b><small data-hex="clock.color2"></small></div><div class="swatch" data-swatch="clock.color2"></div></div>
+        <div class="row-item">
+          <div class="item-icon sm">↗</div><div class="item-text"><b>Hướng chuyển sắc Gradient</b></div>
+          <select data-path="clock.gradientAngle">
+            <option value="horiz">Ngang (Trái → Phải)</option>
+            <option value="diag">Chéo 45° (Chuẩn iOS / HyperOS)</option>
+            <option value="vert">Dọc (Trên → Dưới)</option>
+            <option value="aurora">Cực quang 3 nhịp (Aurora)</option>
+          </select>
+        </div>
+        <div class="slider-row">
+          <div class="slider-top"><div class="item-icon sm">✨</div><span>Mẫu Gradient 1 chạm (Áp dụng ngay)</span></div>
+          <div class="preset-row">
+            <button class="pill-btn" data-clkgrad="#FF5CE1FF|#FF64FFDA|horiz">❄ Băng → Ngọc</button>
+            <button class="pill-btn" data-clkgrad="#FF38BDF8|#FFC084FC|diag">🌌 Băng → Tím</button>
+            <button class="pill-btn" data-clkgrad="#FFFFDF80|#FFFF6B9D|diag">🌅 Vàng → Hồng</button>
+            <button class="pill-btn" data-clkgrad="#FF5CE1FF|#FFFFDF80|horiz">✨ Băng → Vàng</button>
+            <button class="pill-btn" data-clkgrad="#FFFFD54F|#FFFF5252|diag">🔥 Vàng → Đỏ</button>
+            <button class="pill-btn" data-clkgrad="#FF60A5FA|#FF34D399|aurora">💎 Cực quang</button>
+          </div>
+        </div>
         <div class="row-item">
           <div class="item-icon sm">Tt</div><div class="item-text"><b>Kiểu chữ (Font)</b></div>
           <select data-path="clock.font">
@@ -1631,6 +1653,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=332"></script>
+  <script src="app.js?v=340"></script>
 </body>
 </html>

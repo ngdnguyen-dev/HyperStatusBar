@@ -541,7 +541,9 @@ public class StatusBarWidgets {
     }
 
     private void applyColors() {
-        clockView.setTextColorCompat(adjustContrast(cfg.clockColor));
+        int clk1 = adjustContrast(cfg.clockColor);
+        int clk2 = adjustContrast(cfg.clockColor2 != 0 ? cfg.clockColor2 : clk1);
+        clockView.setGradientStyle(cfg.clockGradient, clk1, clk2, cfg.clockGradientAngle);
         dateView.setTextColor(adjustContrast(cfg.dateColor));
         netSpeedView.setTextColor(adjustContrast(cfg.netspeedColor));
         weatherView.setTextColor(adjustContrast(cfg.weatherColor));
