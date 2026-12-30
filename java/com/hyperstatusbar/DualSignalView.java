@@ -32,7 +32,10 @@ public class DualSignalView extends View {
     private int sim1Dbm = 0;
     private int sim2Dbm = 0;
     private int dataSimIndex = 0; // 0 = SIM 1, 1 = SIM 2
-    private String netType = "";
+    private String sim1NetType = "";
+    private String sim2NetType = "";
+    private boolean mobileDataEnabled = true;
+    private boolean wifiConnected = false;
     private int tintColor = 0xFFFFFFFF;
     private Config cfg = new Config();
 
@@ -57,24 +60,68 @@ public class DualSignalView extends View {
         invalidate();
     }
 
-    public void updateSignal(int s1Level, int s2Level, boolean dualActive, int s1Dbm, int s2Dbm, String type, int dataSimIdx) {
+    public void setWifiConnected(boolean connected) {
+        if (this.wifiConnected == connected) return;
+        String before = resolveDisplayNetType();
+        this.wifiConnected = connected;
+        String after = resolveDisplayNetType();
+        if (!before.equals(after)) {
+            requestLayout();
+            invalidate();
+        }
+    }
+
+    public void updateSignal(
+            int s1Level, int s2Level, boolean dualActive,
+            int s1Dbm, int s2Dbm,
+            String s1Type, String s2Type,
+            int dataSimIdx, boolean dataOn) {
         int nl1 = Math.max(0, Math.min(5, s1Level));
         int nl2 = Math.max(0, Math.min(5, s2Level));
-        String nt = type == null ? "" : type;
+        String nt1 = s1Type == null ? "" : s1Type;
+        String nt2 = s2Type == null ? "" : s2Type;
         if (nl1 == sim1Level && nl2 == sim2Level && dualActive == hasSim2
-            && s1Dbm == sim1Dbm && s2Dbm == sim2Dbm && dataSimIdx == dataSimIndex && nt.equals(netType)) {
+            && s1Dbm == sim1Dbm && s2Dbm == sim2Dbm && dataSimIdx == dataSimIndex
+            && dataOn == mobileDataEnabled && nt1.equals(sim1NetType) && nt2.equals(sim2NetType)) {
             return;
         }
-        boolean sizeChanged = (dualActive != hasSim2) || (nt.length() != netType.length());
+        String prevDisplayed = resolveDisplayNetType();
+        boolean prevHas2 = this.hasSim2;
         this.sim1Level = nl1;
         this.sim2Level = nl2;
         this.hasSim2 = dualActive;
         this.sim1Dbm = s1Dbm;
         this.sim2Dbm = s2Dbm;
         this.dataSimIndex = dataSimIdx;
-        this.netType = nt;
-        if (sizeChanged) requestLayout();
+        this.mobileDataEnabled = dataOn;
+        this.sim1NetType = nt1;
+        this.sim2NetType = nt2;
+        String nextDisplayed = resolveDisplayNetType();
+        if (dualActive != prevHas2 || !nextDisplayed.equals(prevDisplayed)) {
+            requestLayout();
+        }
         invalidate();
+    }
+
+    private String resolveDisplayNetType() {
+        if (cfg.hideMobileType) return "";
+        if (cfg.hideNetTypeOnWifi && wifiConnected) return "";
+        if (cfg.hideNetTypeWhenDataOff && !mobileDataEnabled) return "";
+
+        String raw;
+        if ("sim1".equals(cfg.mobileTypeSimSource)) {
+            raw = sim1NetType;
+        } else if ("sim2".equals(cfg.mobileTypeSimSource)) {
+            raw = hasSim2 ? sim2NetType : sim1NetType;
+        } else {
+            raw = (hasSim2 && dataSimIndex == 1) ? sim2NetType : sim1NetType;
+        }
+        if (raw == null || raw.isEmpty()) return "";
+        if ("lte".equals(cfg.mobileTypeLteLabel)) {
+            if ("4G+".equals(raw)) return "LTE+";
+            if ("4G".equals(raw)) return "LTE";
+        }
+        return raw;
     }
 
     private float dp(float v) {
@@ -95,9 +142,10 @@ public class DualSignalView extends View {
             totalW += barsW + dp(2.4f * s);
         }
 
-        if (!cfg.hideMobileType && netType != null && !netType.isEmpty()) {
+        String dispNet = resolveDisplayNetType();
+        if (!dispNet.isEmpty()) {
             textPaint.setTextSize(dp(cfg.mobileTypeSize * s));
-            textPaint.getTextBounds(netType, 0, netType.length(), textBounds);
+            textPaint.getTextBounds(dispNet, 0, dispNet.length(), textBounds);
             totalW += textBounds.width() + dp(cfg.mobileTypeGap * s);
         }
 
@@ -142,43 +190,46 @@ public class DualSignalView extends View {
         float barsW = dp((isIos ? 18.0f : 19.5f) * s);
         float barsH = dp(OPTICAL_H_DP * s);
         float topY = cy - barsH / 2f;
-        boolean showType = !cfg.hideMobileType && netType != null && !netType.isEmpty();
+        String dispNet = resolveDisplayNetType();
+        boolean showType = !dispNet.isEmpty();
         boolean typeRight = "right".equals(cfg.mobileTypePosition);
 
         // 5G / 4G+ / 4G text on LEFT (default)
         if (showType && !typeRight) {
             textPaint.setColor(typeCol);
             textPaint.setTextSize(dp(cfg.mobileTypeSize * s));
-            textPaint.getTextBounds(netType, 0, netType.length(), textBounds);
+            textPaint.getTextBounds(dispNet, 0, dispNet.length(), textBounds);
             float textY = cy - textBounds.exactCenterY() + dp(cfg.mobileTypeOffsetY * 0.5f);
-            canvas.drawText(netType, x - textBounds.left, textY, textPaint);
+            canvas.drawText(dispNet, x - textBounds.left, textY, textPaint);
             x += textBounds.width() + dp(cfg.mobileTypeGap * s);
         }
 
         if (cfg.dualRowSignal && hasSim2) {
             drawDualRowSignal(canvas, x, topY, barsW, barsH, topLevel, botLevel, topPaint, botPaint, topInactive, botInactive);
-            x += barsW + dp(typeRight && showType ? cfg.mobileTypeGap * s : 2.0f);
+            x += barsW;
         } else if (!cfg.dualRowSignal && hasSim2) {
             drawSingleSim(canvas, x, topY, barsW, barsH, topLevel, topPaint, topInactive);
             x += barsW + dp(2.4f * s);
             drawSingleSim(canvas, x, topY, barsW, barsH, botLevel, botPaint, botInactive);
-            x += barsW + dp(typeRight && showType ? cfg.mobileTypeGap * s : 2.0f);
+            x += barsW;
         } else {
             drawSingleSim(canvas, x, topY, barsW, barsH, sim1Level, sim1Paint, sim1InactivePaint);
-            x += barsW + dp(typeRight && showType ? cfg.mobileTypeGap * s : 2.0f);
+            x += barsW;
         }
 
         // 5G / 4G+ / 4G text on RIGHT (optional)
         if (showType && typeRight) {
+            x += dp(cfg.mobileTypeGap * s);
             textPaint.setColor(typeCol);
             textPaint.setTextSize(dp(cfg.mobileTypeSize * s));
-            textPaint.getTextBounds(netType, 0, netType.length(), textBounds);
+            textPaint.getTextBounds(dispNet, 0, dispNet.length(), textBounds);
             float textY = cy - textBounds.exactCenterY() + dp(cfg.mobileTypeOffsetY * 0.5f);
-            canvas.drawText(netType, x - textBounds.left, textY, textPaint);
-            x += textBounds.width() + dp(2.0f);
+            canvas.drawText(dispNet, x - textBounds.left, textY, textPaint);
+            x += textBounds.width();
         }
 
         if (cfg.showDbm) {
+            x += dp(2.0f);
             int dbmCol = cfg.dbmColor != 0 ? cfg.dbmColor : tintColor;
             textPaint.setColor(dbmCol);
             textPaint.setTextSize(dp(cfg.dbmFontSize));

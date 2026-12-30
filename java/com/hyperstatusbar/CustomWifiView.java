@@ -48,6 +48,10 @@ public class CustomWifiView extends View {
         this.onVisualUpdate = cb;
     }
 
+    public boolean isWifiConnected() {
+        return connected;
+    }
+
     @SuppressWarnings("MissingPermission")
     public void startMonitoring(Handler mainH, Handler bgH) {
         this.mainHandler = mainH;

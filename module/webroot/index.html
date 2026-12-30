@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
-  <link rel="stylesheet" href="style.css?v=340" />
+  <link rel="stylesheet" href="style.css?v=341" />
 </head>
 <body>
   <!-- Thanh tiêu đề cố định -->
@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">3.4.0</span>
+        <span class="ver-pill">3.4.1</span>
       </div>
     </div>
     <div class="top-actions">
@@ -1031,13 +1031,64 @@
 
       <div class="group-title">Tuỳ chỉnh riêng chữ loại mạng (5G / 4G+ / 4G)</div>
       <div class="group-card">
-        <div class="row-item"><div class="item-icon sm">5G</div><div class="item-text"><b>Ẩn chữ 5G / 4G</b></div><label class="switch"><input type="checkbox" data-path="signal.hideMobileType" /><span class="slider"></span></label></div>
         <div class="row-item">
-          <div class="item-icon sm">⇄</div><div class="item-text"><b>Vị trí chữ 5G / 4G</b></div>
+          <div class="item-icon sm">SIM</div>
+          <div class="item-text">
+            <b>Nguồn chữ 5G / 4G theo SIM</b>
+            <small>Mặc định tự bám đúng SIM đang bật Data — đổi SIM mạng là đổi 5G/4G ngay lập tức</small>
+          </div>
+          <select data-path="signal.typeSimSource">
+            <option value="data">Theo SIM đang bật Data (Chuẩn)</option>
+            <option value="sim1">Cố định theo SIM 1</option>
+            <option value="sim2">Cố định theo SIM 2</option>
+          </select>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">⇄</div>
+          <div class="item-text">
+            <b>Vị trí chữ 5G / 4G so với cột sóng</b>
+            <small>Đặt chữ mạng nằm bên trái hoặc bên phải biểu tượng cột sóng kép</small>
+          </div>
           <select data-path="signal.typePosition">
             <option value="left">Bên trái cột sóng (5G ▂▄▆█)</option>
             <option value="right">Bên phải cột sóng (▂▄▆█ 5G)</option>
           </select>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">📡</div>
+          <div class="item-text">
+            <b>Tự ẩn chữ 5G / 4G khi đang kết nối Wi-Fi</b>
+            <small>Ẩn gọn chữ mạng di động ngay khi có Wi-Fi, tự hiện lại khi mất Wi-Fi</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="signal.hideNetTypeOnWifi" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">⊘</div>
+          <div class="item-text">
+            <b>Tự ẩn chữ 5G / 4G khi tắt Dữ liệu di động</b>
+            <small>Giống HyperOS gốc — tắt Data sẽ ẩn chữ 5G/4G, chỉ giữ cột sóng gọi điện</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="signal.hideNetTypeWhenDataOff" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item"><div class="item-icon sm">5G</div><div class="item-text"><b>Luôn ẩn chữ 5G / 4G</b><small>Ẩn hoàn toàn chữ loại mạng trong mọi trường hợp</small></div><label class="switch"><input type="checkbox" data-path="signal.hideMobileType" /><span class="slider"></span></label></div>
+        <div class="row-item">
+          <div class="item-icon sm">4G</div>
+          <div class="item-text">
+            <b>Kiểu tên mạng 4G</b>
+            <small>Chọn hiện 4G / 4G+ chuẩn HyperOS hoặc LTE / LTE+ kiểu iOS</small>
+          </div>
+          <select data-path="signal.typeLteLabel">
+            <option value="4g">4G / 4G+ (Chuẩn HyperOS)</option>
+            <option value="lte">LTE / LTE+ (Kiểu iOS)</option>
+          </select>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">👁</div>
+          <div class="item-text">
+            <b>Thử giả lập Wi-Fi trên khung Xem trước 1:1</b>
+            <small>Bấm để bật/tắt Wi-Fi ảo ngay trên thanh xem trước phía trên để kiểm tra tính năng tự ẩn 5G</small>
+          </div>
+          <button class="pill-btn" id="btnPvWifi">📡 Wi-Fi: Bật</button>
         </div>
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">Aa</div><span>Cỡ chữ 5G / 4G</span><b class="val" data-val="signal.typeSize">11</b></div><input type="range" min="7" max="18" step="1" data-path="signal.typeSize" /></div>
         <div class="row-item"><div class="item-icon sm">B</div><div class="item-text"><b>Chữ 5G / 4G in đậm</b></div><label class="switch"><input type="checkbox" data-path="signal.typeBold" /><span class="slider"></span></label></div>
@@ -1653,6 +1704,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=340"></script>
+  <script src="app.js?v=341"></script>
 </body>
 </html>

@@ -349,6 +349,9 @@ public class StatusBarController {
             dualSignalView = new DualSignalView(app);
             customWifiView = new CustomWifiView(app);
             customWifiView.setOnVisualUpdate(() -> {
+                if (dualSignalView != null) {
+                    dualSignalView.setWifiConnected(customWifiView.isWifiConnected());
+                }
                 syncAutoCollapse(true);
                 invalidateKeyguardMirror();
             });
@@ -370,10 +373,11 @@ public class StatusBarController {
             filteredNotifIconsBox = makeRowBox(Gravity.CENTER_VERTICAL);
             filteredNotifIconsBox.setClipChildren(false);
             filteredNotifIconsBox.setClipToPadding(false);
-            signalMonitor = new SignalMonitor(app, mainHandler, bgHandler, (s1, s2, has2, d1, d2, net, dataIdx) -> {
-                dualSignalView.updateSignal(s1, s2, has2, d1, d2, net, dataIdx);
-                invalidateKeyguardMirror();
-            });
+            signalMonitor = new SignalMonitor(app, mainHandler, bgHandler,
+                (s1, s2, has2, d1, d2, net1, net2, dataIdx, dataOn) -> {
+                    dualSignalView.updateSignal(s1, s2, has2, d1, d2, net1, net2, dataIdx, dataOn);
+                    invalidateKeyguardMirror();
+                });
             gestureHandler = new StatusBarGestureHandler(app, mainHandler);
             gestureHandler.applyConfig(cfg);
             widgets.start();
@@ -1729,7 +1733,10 @@ public class StatusBarController {
             widgets.applyConfig(ac);
             widgets.setThreeRowCompact(currentLayoutIsThreeRow && cfg.islandCompactSingleLine);
         }
-        if (dualSignalView != null) dualSignalView.applyConfig(ac);
+        if (dualSignalView != null) {
+            if (customWifiView != null) dualSignalView.setWifiConnected(customWifiView.isWifiConnected());
+            dualSignalView.applyConfig(ac);
+        }
         if (customWifiView != null) customWifiView.applyConfig(ac);
         if (customBatteryView != null) {
             customBatteryView.applyConfig(ac);

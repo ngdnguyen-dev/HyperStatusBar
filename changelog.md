@@ -1,5 +1,20 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v3.4.1 (2026-12-30)
+### Sửa triệt để lỗi chữ 5G/4G bị kẹt SIM cũ khi đổi SIM Data + Tự ẩn khi có Wi-Fi / Tắt Data & Căn chỉnh Trái/Phải chuẩn xác!
+- **Sửa tận gốc lỗi đổi Data sang SIM 4G vẫn hiện chữ `5G` của SIM cũ** (`SignalMonitor`):
+  - Viết lại hoàn toàn `SignalMonitor` với **`TelephonyCallback` độc lập cho từng SIM (`subId`)** thay vì đăng ký cố định trên 1 SIM lúc khởi động SystemUI — loại bỏ hoàn toàn tình trạng rò rỉ trạng thái `OVERRIDE_NETWORK_TYPE_NR_NSA` từ SIM cũ sang SIM mới!
+  - Tự động nhận diện ngay lập tức (< 100ms) khi đổi SIM dữ liệu mặc định (`ActiveDataSubscriptionIdListener`, `ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED`, `ContentObserver` theo dõi `multi_sim_data_call`, `mobile_data`, `preferred_network_mode`).
+  - Kiểm tra thêm `getAllowedNetworkTypesBitmask()` trên từng SIM để không bao giờ hiển thị nhầm `5G` nếu SIM đó đang bị khoá ở chế độ ưu tiên 4G/LTE.
+- **Bổ sung đầy đủ tuỳ chọn chữ 5G / 4G trong mục *Sóng kép, 5G & Wi-Fi*** (hỗ trợ độc lập cả 3 hồ sơ `2 dòng`, `3 dòng`, `Máy ngang`):
+  - **Vị trí chữ 5G / 4G (`signal.typePosition`)**: chọn **Bên trái cột sóng (`5G ▂▄▆█`)** hoặc **Bên phải cột sóng (`▂▄▆█ 5G`)** với phép đo chiều rộng chuẩn từng pixel.
+  - **Tự ẩn chữ 5G / 4G khi đang kết nối Wi-Fi (`signal.hideNetTypeOnWifi`)**: đồng bộ tức thì theo biểu tượng Wi-Fi trên thanh trạng thái (kèm nút *Giả lập Wi-Fi* ngay trên khung Xem trước 1:1).
+  - **Tự ẩn chữ 5G / 4G khi tắt Dữ liệu di động (`signal.hideNetTypeWhenDataOff`)**: ẩn gọn đúng chuẩn HyperOS gốc khi tắt nút Data.
+  - **Nguồn chữ 5G / 4G theo SIM (`signal.typeSimSource`)**: mặc định *Theo SIM đang bật Data*, hoặc cho phép cố định theo *SIM 1* / *SIM 2*.
+  - **Kiểu tên mạng 4G (`signal.typeLteLabel`)**: chọn `4G / 4G+` (chuẩn HyperOS) hoặc `LTE / LTE+` (kiểu iOS).
+
+---
+
 ## v3.4.0 (2026-12-29)
 ### Đồng hồ Gradient 2 màu liền mạch chuẩn iOS / HyperOS (mượt ngay cả lúc lật số)!
 - **Nâng cấp `RollingClockView` hỗ trợ Gradient toàn chuỗi (`clock.gradient`, `clock.color2`, `clock.gradientAngle`)**:

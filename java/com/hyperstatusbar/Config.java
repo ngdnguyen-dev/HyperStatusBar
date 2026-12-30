@@ -59,7 +59,11 @@ public class Config {
     public int signalOffsetY = 0;
     public int signalSpacing = 0; // -4..16
     public boolean hideMobileType = false;
+    public boolean hideNetTypeOnWifi = false;
+    public boolean hideNetTypeWhenDataOff = true;
+    public String mobileTypeSimSource = "data"; // data, sim1, sim2
     public String mobileTypePosition = "left"; // left, right
+    public String mobileTypeLteLabel = "4g"; // 4g, lte
     public int mobileTypeSize = 11; // 7..18
     public boolean mobileTypeBold = true;
     public int mobileTypeColor = 0; // 0 = follow signal color / auto
@@ -451,7 +455,11 @@ public class Config {
                 c.signalOffsetY = clamp(sig.optInt("offsetY", c.signalOffsetY), -20, 20);
                 c.signalSpacing = clamp(sig.optInt("spacing", c.signalSpacing), -4, 16);
                 c.hideMobileType = sig.optBoolean("hideMobileType", c.hideMobileType);
+                c.hideNetTypeOnWifi = sig.optBoolean("hideNetTypeOnWifi", c.hideNetTypeOnWifi);
+                c.hideNetTypeWhenDataOff = sig.optBoolean("hideNetTypeWhenDataOff", c.hideNetTypeWhenDataOff);
+                c.mobileTypeSimSource = sig.optString("typeSimSource", c.mobileTypeSimSource);
                 c.mobileTypePosition = sig.optString("typePosition", c.mobileTypePosition);
+                c.mobileTypeLteLabel = sig.optString("typeLteLabel", c.mobileTypeLteLabel);
                 c.mobileTypeSize = clamp(sig.optInt("typeSize", c.mobileTypeSize), 7, 18);
                 c.mobileTypeBold = sig.optBoolean("typeBold", c.mobileTypeBold);
                 c.mobileTypeColor = parseColor(sig.optString("typeColor", ""), c.mobileTypeColor);

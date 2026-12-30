@@ -54,7 +54,9 @@ const DEFAULT_CONFIG = {
   },
   signal: {
     dualRowSignal: true, dualOrder: "sim1_top", style: "ios", scale: 100, offsetY: 0, spacing: 0,
-    hideMobileType: false, typePosition: "left", typeSize: 11, typeBold: true, typeColor: "#00000000", typeGap: 2, typeOffsetY: 0,
+    hideMobileType: false, hideNetTypeOnWifi: false, hideNetTypeWhenDataOff: true,
+    typeSimSource: "data", typePosition: "left", typeLteLabel: "4g",
+    typeSize: 11, typeBold: true, typeColor: "#00000000", typeGap: 2, typeOffsetY: 0,
     showDbm: false, dbmTwoRows: true, dbmFontSize: 9, dbmColor: "#00000000",
     hideVolte: true, hideVowifi: true, hideWifiActivity: false,
     color: "#00000000", sim2Color: "#00000000", wifiColor: "#00000000", wifiScale: 100, wifiOffsetY: 0, wifiSpacing: 0
@@ -213,6 +215,7 @@ let activeTile3 = null;
 let autoSaveTimer = null;
 let pvLightMode = false;
 let pvHasNotif = true;
+let pvWifiOn = true;
 let pvIslandOn = false;
 let deviceIslandTestOn = false;
 let deviceLandTestOn = false;
@@ -628,8 +631,12 @@ function buildSignalSvg(baseTint, c = cfg) {
   const tDy = (c.signal.typeOffsetY || 0) * 0.5;
   const tWeight = c.signal.typeBold === false ? 500 : 800;
   const typeRight = c.signal.typePosition === "right";
-  const netHtml = !c.signal.hideMobileType
-    ? `<span style="font-size:${tSz.toFixed(1)}px;font-weight:${tWeight};color:${typeCol};${typeRight ? `margin-left:${tGap.toFixed(1)}px` : `margin-right:${tGap.toFixed(1)}px`};line-height:1;letter-spacing:-0.4px;transform:translateY(${tDy}px);">5G</span>`
+  const hideByWifi = !!c.signal.hideNetTypeOnWifi && pvWifiOn;
+  const sampleNetLabel = c.signal.typeLteLabel === "lte"
+    ? (c.signal.typeSimSource === "sim2" ? "LTE" : "5G")
+    : (c.signal.typeSimSource === "sim2" ? "4G" : "5G");
+  const netHtml = (!c.signal.hideMobileType && !hideByWifi)
+    ? `<span style="font-size:${tSz.toFixed(1)}px;font-weight:${tWeight};color:${typeCol};${typeRight ? `margin-left:${tGap.toFixed(1)}px` : `margin-right:${tGap.toFixed(1)}px`};line-height:1;letter-spacing:-0.4px;transform:translateY(${tDy}px);">${sampleNetLabel}</span>`
     : "";
   let dbmHtml = "";
   if (c.signal.showDbm) {
@@ -645,6 +652,7 @@ function buildSignalSvg(baseTint, c = cfg) {
 }
 
 function buildWifiSvg(baseTint, c = cfg) {
+  if (!pvWifiOn) return "";
   const sc = (c.signal.wifiScale || 100) / 100;
   const col = argbToCss(c.signal.wifiColor, baseTint);
   const w = 17.0 * sc, h = 13.5 * sc;
@@ -2515,6 +2523,17 @@ function bindAll() {
       btnPvNotif.classList.toggle("off", !pvHasNotif);
       renderLivePreview();
       showToast(pvHasNotif ? "Xem trước: Đang có thông báo (2 hàng)" : "Xem trước: Không có thông báo (thử thu gọn 1 hàng)");
+    };
+  }
+
+  const btnPvWifi = document.getElementById("btnPvWifi");
+  if (btnPvWifi) {
+    btnPvWifi.onclick = () => {
+      pvWifiOn = !pvWifiOn;
+      btnPvWifi.textContent = pvWifiOn ? "📡 Wi-Fi: Bật" : "📡 Wi-Fi: Tắt";
+      btnPvWifi.classList.toggle("accent-btn", !pvWifiOn);
+      renderLivePreview();
+      showToast(pvWifiOn ? "Xem trước: Giả lập đang kết nối Wi-Fi" : "Xem trước: Giả lập đã tắt Wi-Fi (dùng 5G/4G)");
     };
   }
 
