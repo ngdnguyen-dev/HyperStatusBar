@@ -4046,8 +4046,9 @@ public class StatusBarController {
             int marginStart = 0;
             if (idx > 0) {
                 if ("bluetooth_handsfree_battery".equals(slot) && "bluetooth".equals(prevSlot)) {
-                    // Keep Bluetooth battery bar paired snugly right next to the Bluetooth icon
-                    marginStart = Math.max(dpInt(1.0f * sc), Math.min(dpInt(3.0f * sc), gap));
+                    // Compensate stock Bluetooth icon's built-in right whitespace so the vertical bar hugs snugly beside BT
+                    boolean isStraightStrip = "strip".equals(ac.btBatteryStyle) || "strip_pct".equals(ac.btBatteryStyle);
+                    marginStart = isStraightStrip ? -dpInt(1.8f * sc) : Math.max(-dpInt(0.6f * sc), Math.min(dpInt(2.0f * sc), gap));
                 } else {
                     marginStart = gap;
                 }
@@ -4183,14 +4184,15 @@ public class StatusBarController {
      * - islandKeepIcons == false: follows HyperOS's stock auto-hiding (visibleState == 0 & alpha > 0.05).
      */
     private boolean isStatusIconActiveForStatusBar(View v, String slot) {
-        if (islandCurrentlyShowing && cfg.islandKeepIcons) {
-            Boolean modelVis = readStatusBarIconModelVisible(v);
-            if (modelVis != null) {
-                if (!modelVis) return false;
-                return v.getVisibility() != View.GONE || activeSlotsBeforeIsland.contains(slot);
-            }
-            return (v.getVisibility() == View.VISIBLE && getIconVisibleStateRaw(v) == 0)
-                || activeSlotsBeforeIsland.contains(slot);
+        if (islandCurrentlyShowing && !cfg.islandKeepIcons) {
+            if (v.getVisibility() != View.VISIBLE) return false;
+            if (v.getAlpha() <= 0.05f) return false;
+            return getIconVisibleStateRaw(v) == 0;
+        }
+        Boolean modelVis = readStatusBarIconModelVisible(v);
+        if (modelVis != null) {
+            if (!modelVis) return false;
+            return v.getVisibility() != View.GONE || activeSlotsBeforeIsland.contains(slot);
         }
         if (v.getVisibility() != View.VISIBLE) return false;
         if (v.getAlpha() <= 0.05f) return false;

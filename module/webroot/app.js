@@ -122,7 +122,7 @@ const DEFAULT_CONFIG = {
   statusIcons: {
     color: "#00000000", size: 100, scale: 100, spacing: 0, offsetY: 0,
     hideAlarm: false, hideBluetooth: false,
-    showBtBattery: true, btBatteryStyle: "bar", btBatteryDynamicColor: true, btBatteryColor: "#00000000",
+    showBtBattery: true, btBatteryStyle: "strip", btBatteryDynamicColor: true, btBatteryColor: "#00000000",
     hideNfc: false, hideVpn: false,
     hideHeadset: false, hideMute: false, hidePrivacyDots: false
   },
@@ -680,21 +680,27 @@ function buildStatusIconsHtml(baseTint, c = cfg) {
     icons.push(`<svg width="${dim}" height="${dim}" viewBox="0 0 24 24" fill="none"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11" stroke="${col}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`);
   }
   if (c.statusIcons.showBtBattery !== false) {
-    const btSt = c.statusIcons.btBatteryStyle || "bar";
+    const btSt = c.statusIcons.btBatteryStyle || "strip";
     const btDyn = c.statusIcons.btBatteryDynamicColor !== false;
     const btCustom = argbToCss(c.statusIcons.btBatteryColor, col);
     const btFill = btDyn ? "#34D399" : btCustom;
     const btOutline = btDyn ? col : btCustom;
     const btPct = 60;
+    const stripW = Math.max(2.6, 3.0 * sc), stripH = Math.round(12.6 * sc);
+    const stripSvg = `<svg width="${stripW.toFixed(1)}" height="${stripH}" viewBox="0 0 4 16" fill="none" style="margin-left:-1px;"><rect x="0.5" y="0.5" width="3" height="15" rx="1.5" fill="${btOutline}" fill-opacity="0.30"/><rect x="0.5" y="6.5" width="3" height="9" rx="1.5" fill="${btFill}"/></svg>`;
     const barW = Math.round(7.5 * sc), barH = Math.round(13.2 * sc);
     const barSvg = `<svg width="${barW}" height="${barH}" viewBox="0 0 9 16" fill="none"><rect x="2.7" y="0.4" width="3.6" height="1.5" rx="0.7" fill="${btOutline}"/><rect x="1" y="2.4" width="7" height="12.8" rx="1.8" fill="${btOutline}" fill-opacity="0.18" stroke="${btOutline}" stroke-width="1.35"/><rect x="2.4" y="6.8" width="4.2" height="7.0" rx="0.8" fill="${btFill}"/></svg>`;
     const pctSpan = `<span style="font-size:${(9.6 * sc).toFixed(1)}px;font-weight:800;color:${btDyn ? btFill : btOutline};line-height:1;letter-spacing:-0.3px;">${btPct}%</span>`;
     if (btSt === "pct") {
       icons.push(pctSpan);
+    } else if (btSt === "strip_pct") {
+      icons.push(`<span style="display:inline-flex;align-items:center;gap:2px;">${stripSvg}${pctSpan}</span>`);
     } else if (btSt === "bar_pct") {
       icons.push(`<span style="display:inline-flex;align-items:center;gap:1.5px;">${barSvg}${pctSpan}</span>`);
-    } else {
+    } else if (btSt === "bar") {
       icons.push(barSvg);
+    } else {
+      icons.push(stripSvg);
     }
   }
   if (!c.statusIcons.hideMute) {

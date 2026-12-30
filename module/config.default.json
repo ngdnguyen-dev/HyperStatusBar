@@ -272,7 +272,7 @@
     "hideAlarm": false,
     "hideBluetooth": false,
     "showBtBattery": true,
-    "btBatteryStyle": "bar",
+    "btBatteryStyle": "strip",
     "btBatteryDynamicColor": true,
     "btBatteryColor": "#00000000",
     "hideNfc": false,

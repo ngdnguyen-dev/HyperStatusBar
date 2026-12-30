@@ -285,7 +285,7 @@ public class Config {
     public boolean hideAlarm = false;
     public boolean hideBluetooth = false;
     public boolean showBtBattery = true;
-    public String btBatteryStyle = "bar"; // bar, bar_pct, pct, stock
+    public String btBatteryStyle = "strip"; // strip, strip_pct, bar, bar_pct, pct, stock
     public boolean btBatteryDynamicColor = true;
     public int btBatteryColor = 0;
     public boolean hideNfc = false;

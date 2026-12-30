@@ -1,5 +1,13 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v3.5.1 (2026-12-30)
+### Bổ sung kiểu Thanh dọc thẳng chuẩn cạnh icon Bluetooth (mặc định) & giữ song song kiểu Viên pin đứng!
+- **Thêm 2 kiểu thanh dọc thẳng mảnh chuẩn HyperOS / iOS (`strip` & `strip_pct`)** trong `BtBatteryView`:
+  - Thanh dọc bo tròn mảnh (`2.75dp × 12.2dp`) áp sát gọn ngay cạnh biểu tượng Bluetooth `ᛒ` với rãnh mờ nền và phần mức pin dâng từ dưới lên sắc nét.
+  - Tự động đặt làm kiểu mặc định (`strip`), đồng thời giữ nguyên kiểu **Biểu tượng viên pin đứng có núm (`bar` / `bar_pct`)**, **Chỉ số % (`pct`)**, và **Vạch pin gốc HyperOS (`stock`)** để chọn thoải mái trong *Biểu tượng trạng thái* (xem trước 1:1 trực quan).
+
+---
+
 ## v3.5.0 (2026-12-30)
 ### Hiển thị Vạch pin thiết bị Bluetooth sắc nét ngay trên Thanh trạng thái!
 - **Mở khoá & nâng cấp Vạch pin thiết bị Bluetooth (`BtBatteryView` + `StatusBarController`)**:

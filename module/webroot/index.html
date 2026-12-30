@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
-  <link rel="stylesheet" href="style.css?v=350" />
+  <link rel="stylesheet" href="style.css?v=351" />
 </head>
 <body>
   <!-- Thanh tiêu đề cố định -->
@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">3.5.0</span>
+        <span class="ver-pill">3.5.1</span>
       </div>
     </div>
     <div class="top-actions">
@@ -1154,12 +1154,14 @@
           <div class="item-icon sm">▤</div>
           <div class="item-text">
             <b>Kiểu hiển thị pin Bluetooth</b>
-            <small>Chọn vạch pin đứng sắc nét, kèm phần trăm %, chỉ số %, hoặc vạch pin gốc HyperOS</small>
+            <small>Chọn thanh dọc thẳng chuẩn cạnh icon BT, viên pin đứng có núm, kèm % hoặc vạch gốc HyperOS</small>
           </div>
           <select data-path="statusIcons.btBatteryStyle">
-            <option value="bar">Vạch pin đứng sắc nét (Chuẩn HyperOS / iOS)</option>
-            <option value="bar_pct">Vạch pin đứng + Số % (VD: 🔋 60%)</option>
-            <option value="pct">Chỉ hiện số phần trăm gọn (VD: 60%)</option>
+            <option value="strip">Thanh dọc thẳng cạnh icon BT (Chuẩn HyperOS / iOS)</option>
+            <option value="strip_pct">Thanh dọc thẳng + Số % (VD: ▮ 60%)</option>
+            <option value="bar">Biểu tượng viên pin đứng có núm (🔋)</option>
+            <option value="bar_pct">Biểu tượng viên pin đứng + Số % (🔋 60%)</option>
+            <option value="pct">Chỉ hiện số phần trăm gọn (60%)</option>
             <option value="stock">Vạch pin gốc của HyperOS</option>
           </select>
         </div>
@@ -1741,6 +1743,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=350"></script>
+  <script src="app.js?v=351"></script>></script>
 </body>
 </html>
