@@ -284,6 +284,10 @@ public class Config {
     public int statusIconsOffsetY = 0;
     public boolean hideAlarm = false;
     public boolean hideBluetooth = false;
+    public boolean showBtBattery = true;
+    public String btBatteryStyle = "bar"; // bar, bar_pct, pct, stock
+    public boolean btBatteryDynamicColor = true;
+    public int btBatteryColor = 0;
     public boolean hideNfc = false;
     public boolean hideVpn = false;
     public boolean hideHeadset = false;
@@ -715,6 +719,10 @@ public class Config {
                 c.statusIconsOffsetY = clamp(si.optInt("offsetY", c.statusIconsOffsetY), -14, 14);
                 c.hideAlarm = si.optBoolean("hideAlarm", c.hideAlarm);
                 c.hideBluetooth = si.optBoolean("hideBluetooth", c.hideBluetooth);
+                c.showBtBattery = si.optBoolean("showBtBattery", c.showBtBattery);
+                c.btBatteryStyle = si.optString("btBatteryStyle", c.btBatteryStyle);
+                c.btBatteryDynamicColor = si.optBoolean("btBatteryDynamicColor", c.btBatteryDynamicColor);
+                c.btBatteryColor = parseColor(si.optString("btBatteryColor", ""), c.btBatteryColor);
                 c.hideNfc = si.optBoolean("hideNfc", c.hideNfc);
                 c.hideVpn = si.optBoolean("hideVpn", c.hideVpn);
                 c.hideHeadset = si.optBoolean("hideHeadset", c.hideHeadset);

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>HyperStatusBar — Tuỳ biến thanh trạng thái</title>
-  <link rel="stylesheet" href="style.css?v=341" />
+  <link rel="stylesheet" href="style.css?v=350" />
 </head>
 <body>
   <!-- Thanh tiêu đề cố định -->
@@ -14,7 +14,7 @@
       <div class="brand-logo">⚡</div>
       <div class="brand-text">
         <span class="brand-name">HyperStatusBar</span>
-        <span class="ver-pill">3.4.1</span>
+        <span class="ver-pill">3.5.0</span>
       </div>
     </div>
     <div class="top-actions">
@@ -1140,6 +1140,43 @@
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↔</div><span>Khoảng cách giữa các icon (kéo âm để sát hơn)</span><b class="val" data-val="statusIcons.spacing">0</b></div><input type="range" min="-6" max="16" step="1" data-path="statusIcons.spacing" /></div>
         <div class="slider-row"><div class="slider-top"><div class="item-icon sm">↕</div><span>Dịch chuyển lên / xuống</span><b class="val" data-val="statusIcons.offsetY">0</b></div><input type="range" min="-14" max="14" step="1" data-path="statusIcons.offsetY" /></div>
       </div>
+      <div class="group-title">Vạch pin thiết bị Bluetooth (Tai nghe / Loa / Đồng hồ)</div>
+      <div class="group-card">
+        <div class="row-item">
+          <div class="item-icon sm">🔋</div>
+          <div class="item-text">
+            <b>Hiện vạch pin thiết bị Bluetooth</b>
+            <small>Tự hiện vạch pin sắc nét cạnh icon Bluetooth khi kết nối tai nghe, loa hoặc thiết bị BT có báo pin</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="statusIcons.showBtBattery" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">▤</div>
+          <div class="item-text">
+            <b>Kiểu hiển thị pin Bluetooth</b>
+            <small>Chọn vạch pin đứng sắc nét, kèm phần trăm %, chỉ số %, hoặc vạch pin gốc HyperOS</small>
+          </div>
+          <select data-path="statusIcons.btBatteryStyle">
+            <option value="bar">Vạch pin đứng sắc nét (Chuẩn HyperOS / iOS)</option>
+            <option value="bar_pct">Vạch pin đứng + Số % (VD: 🔋 60%)</option>
+            <option value="pct">Chỉ hiện số phần trăm gọn (VD: 60%)</option>
+            <option value="stock">Vạch pin gốc của HyperOS</option>
+          </select>
+        </div>
+        <div class="row-item">
+          <div class="item-icon sm">🌈</div>
+          <div class="item-text">
+            <b>Tự đổi màu theo mức pin Bluetooth</b>
+            <small>Xanh ngọc &gt; 40% • Cam ≤ 40% • Đỏ cảnh báo ≤ 20%</small>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="statusIcons.btBatteryDynamicColor" /><span class="slider"></span></label>
+        </div>
+        <div class="row-item color-row" data-pick="statusIcons.btBatteryColor">
+          <div class="item-icon sm">🎨</div>
+          <div class="item-text"><b>Màu vạch pin Bluetooth riêng (khi tắt màu động)</b><small data-hex="statusIcons.btBatteryColor"></small></div>
+          <div class="swatch" data-swatch="statusIcons.btBatteryColor"></div>
+        </div>
+      </div>
       <div class="group-title">Ẩn từng biểu tượng trạng thái</div>
       <div class="group-card">
         <div class="row-item"><div class="item-icon sm">ᛒ</div><div class="item-text"><b>Ẩn Bluetooth</b></div><label class="switch"><input type="checkbox" data-path="statusIcons.hideBluetooth" /><span class="slider"></span></label></div>
@@ -1704,6 +1741,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=341"></script>
+  <script src="app.js?v=350"></script>
 </body>
 </html>

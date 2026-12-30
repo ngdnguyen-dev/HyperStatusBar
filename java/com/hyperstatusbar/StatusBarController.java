@@ -2,6 +2,8 @@ package com.hyperstatusbar;
 
 import android.app.Application;
 import android.app.KeyguardManager;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -12,7 +14,9 @@ import android.graphics.Insets;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -153,6 +157,13 @@ public class StatusBarController {
     private LinearLayout topLeftBox, bottomLeftBox, centerBox, topRightBox, bottomRightBox;
     private LinearLayout filteredStatusIconsBox;
     private LinearLayout filteredNotifIconsBox;
+    private volatile int btApiBatteryLevel = -1;
+    private String lastLoggedBtBatSig = "";
+    private Field statusBarIconIconField = null;
+    private boolean statusBarIconIconFieldSearched = false;
+    private Method btDevIsConnectedMethod = null;
+    private Method btDevGetBatteryMethod = null;
+    private boolean btReflectSearched = false;
     private View stockFullscreenNotifArea;
     private ViewGroup fullscreenNotifContainer;
     private String lastNotifIconsSignature = "";
@@ -524,6 +535,86 @@ public class StatusBarController {
                 }
             }
         }, kgFilter);
+
+        // Event-driven Bluetooth device battery listener (0% background polling!)
+        try {
+            IntentFilter btFilter = new IntentFilter();
+            btFilter.addAction("android.bluetooth.device.action.BATTERY_LEVEL_CHANGED");
+            btFilter.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+            btFilter.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
+            btFilter.addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED);
+            btFilter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
+            btFilter.addAction("android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED");
+            BroadcastReceiver btReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null) return;
+                    String act = intent.getAction();
+                    if ("android.bluetooth.device.action.BATTERY_LEVEL_CHANGED".equals(act)) {
+                        int lvl = intent.getIntExtra("android.bluetooth.device.extra.BATTERY_LEVEL", -1);
+                        if (lvl >= 0 && lvl <= 100 && lvl != btApiBatteryLevel) {
+                            btApiBatteryLevel = lvl;
+                            mainHandler.post(() -> syncFilteredStatusIcons());
+                        }
+                    }
+                    pollBtBatteryAsync(180L);
+                }
+            };
+            if (Build.VERSION.SDK_INT >= 33) {
+                app.registerReceiver(btReceiver, btFilter, Context.RECEIVER_EXPORTED);
+            } else {
+                app.registerReceiver(btReceiver, btFilter);
+            }
+            pollBtBatteryAsync(400L);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private final Runnable btBatteryPollTask = this::pollBtBatteryOffMainThread;
+
+    private void pollBtBatteryAsync(long delayMs) {
+        if (bgHandler == null) return;
+        bgHandler.removeCallbacks(btBatteryPollTask);
+        bgHandler.postDelayed(btBatteryPollTask, Math.max(0L, delayMs));
+    }
+
+    @SuppressWarnings({"MissingPermission", "deprecation"})
+    private void pollBtBatteryOffMainThread() {
+        int foundLevel = -1;
+        try {
+            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+            if (adapter != null && adapter.isEnabled()) {
+                if (!btReflectSearched) {
+                    btReflectSearched = true;
+                    try { btDevIsConnectedMethod = BluetoothDevice.class.getMethod("isConnected"); } catch (Throwable ignored) {}
+                    try { btDevGetBatteryMethod = BluetoothDevice.class.getMethod("getBatteryLevel"); } catch (Throwable ignored) {}
+                }
+                java.util.Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+                if (bonded != null && btDevIsConnectedMethod != null && btDevGetBatteryMethod != null) {
+                    for (BluetoothDevice dev : bonded) {
+                        if (dev == null) continue;
+                        try {
+                            Object conn = btDevIsConnectedMethod.invoke(dev);
+                            if (!(conn instanceof Boolean) || !((Boolean) conn)) continue;
+                            Object lvlObj = btDevGetBatteryMethod.invoke(dev);
+                            if (lvlObj instanceof Integer) {
+                                int lvl = (Integer) lvlObj;
+                                if (lvl >= 0 && lvl <= 100) {
+                                    foundLevel = lvl;
+                                    break;
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (foundLevel != btApiBatteryLevel) {
+            btApiBatteryLevel = foundLevel;
+            mainHandler.post(() -> syncFilteredStatusIcons());
+        }
     }
 
     private boolean isStatusBarHiddenForFullscreen() {
@@ -3849,13 +3940,20 @@ public class StatusBarController {
         int tint = ac.statusIconsColor != 0 ? ac.statusIconsColor : lastDetectedTint;
         filteredStatusIconsBox.setTranslationY(dp(ac.statusIconsOffsetY * 0.5f));
 
-        List<ImageView> activeSources = new ArrayList<>();
+        List<Object> renderItems = new ArrayList<>(); // ImageView (stock icon) or Integer (custom BtBatteryView level)
+        List<String> renderSlots = new ArrayList<>();
         StringBuilder sig = new StringBuilder();
-        sig.append(iconH).append('|').append(gap).append('|').append(tint).append('|');
+        sig.append(iconH).append('|').append(gap).append('|').append(tint).append('|')
+           .append(ac.showBtBattery ? 1 : 0).append('|').append(ac.btBatteryStyle).append('|')
+           .append(ac.btBatteryDynamicColor ? 1 : 0).append('|').append(ac.btBatteryColor).append('|');
         boolean recordBaseline = !islandCurrentlyShowing;
         if (recordBaseline) {
             activeSlotsBeforeIsland.clear();
         }
+
+        boolean btBatteryAdded = false;
+        int btSlotIndex = -1;
+        boolean osIslandHiding = islandCurrentlyShowing && !cfg.islandKeepIcons;
 
         for (int i = 0; i < stockStatusIcons.getChildCount(); i++) {
             View child = stockStatusIcons.getChildAt(i);
@@ -3870,11 +3968,42 @@ public class StatusBarController {
             if (ac.hideVolte && (slot.contains("volte") || slot.contains("hd") || slot.contains("ims"))) continue;
             if (ac.hideVowifi && slot.contains("vowifi")) continue;
             if (ac.hideAlarm && slot.contains("alarm")) continue;
-            if (ac.hideBluetooth && slot.contains("bluetooth")) continue;
             if (ac.hideNfc && slot.contains("nfc")) continue;
             if (ac.hideVpn && slot.contains("vpn")) continue;
             if (ac.hideHeadset && (slot.contains("headset") || slot.contains("earphone"))) continue;
             if (ac.hideMute && (slot.equals("mute") || slot.equals("volume") || slot.equals("zen"))) continue;
+
+            // Dedicated handling for HyperOS bluetooth_handsfree_battery slot (often hidden on PhoneStatusBarView!)
+            if (slot.equals("bluetooth_handsfree_battery")) {
+                if (!ac.showBtBattery) continue;
+                if (osIslandHiding && !isStatusIconActiveForStatusBar(child, slot)) continue;
+                Boolean modelVis = readStatusBarIconModelVisible(child);
+                if (modelVis == null || !modelVis) continue;
+
+                int slotPct = readBtBatteryLevelFromSlot(child);
+                int effPct = (btApiBatteryLevel >= 0 && btApiBatteryLevel <= 100) ? btApiBatteryLevel : slotPct;
+                String logSig = slotPct + "|" + btApiBatteryLevel;
+                if (!logSig.equals(lastLoggedBtBatSig)) {
+                    lastLoggedBtBatSig = logSig;
+                    Log.i(TAG, "BT battery active: slotPct=" + slotPct + "% apiPct=" + btApiBatteryLevel + "% eff=" + effPct + "%");
+                }
+                if ("stock".equals(ac.btBatteryStyle) || effPct < 0) {
+                    Drawable d = ((ImageView) child).getDrawable();
+                    if (d == null) continue;
+                    renderItems.add((ImageView) child);
+                    renderSlots.add(slot);
+                    sig.append("btbat_stock:").append(System.identityHashCode(d.getConstantState())).append(':').append(effPct).append(',');
+                } else {
+                    renderItems.add(Integer.valueOf(effPct));
+                    renderSlots.add(slot);
+                    sig.append("btbat:").append(effPct).append(',');
+                }
+                btBatteryAdded = true;
+                if (renderItems.size() >= 8) break;
+                continue;
+            }
+
+            if (ac.hideBluetooth && slot.equals("bluetooth")) continue;
 
             if (!isStatusIconActiveForStatusBar(child, slot)) continue;
 
@@ -3884,9 +4013,23 @@ public class StatusBarController {
             if (recordBaseline) {
                 activeSlotsBeforeIsland.add(slot);
             }
-            activeSources.add((ImageView) child);
+            if (slot.equals("bluetooth")) {
+                btSlotIndex = renderItems.size();
+            }
+            renderItems.add((ImageView) child);
+            renderSlots.add(slot);
             sig.append(slot).append(':').append(System.identityHashCode(d.getConstantState())).append(',');
-            if (activeSources.size() >= 6) break;
+            if (renderItems.size() >= 8) break;
+        }
+
+        // Fallback for BLE/GATT devices that report battery via Android Bluetooth API without HyperOS slot
+        if (ac.showBtBattery && !btBatteryAdded && !osIslandHiding
+                && btApiBatteryLevel >= 0 && btApiBatteryLevel <= 100
+                && !"stock".equals(ac.btBatteryStyle) && renderItems.size() < 8) {
+            int insertAt = (btSlotIndex >= 0 && btSlotIndex < renderItems.size()) ? (btSlotIndex + 1) : renderItems.size();
+            renderItems.add(insertAt, Integer.valueOf(btApiBatteryLevel));
+            renderSlots.add(insertAt, "bluetooth_handsfree_battery");
+            sig.append("btbat_api:").append(btApiBatteryLevel).append('@').append(insertAt).append(',');
         }
 
         String newSig = sig.toString();
@@ -3896,8 +4039,35 @@ public class StatusBarController {
         lastStatusIconsSignature = newSig;
 
         filteredStatusIconsBox.removeAllViews();
-        for (int idx = 0; idx < activeSources.size(); idx++) {
-            Drawable d = activeSources.get(idx).getDrawable();
+        for (int idx = 0; idx < renderItems.size(); idx++) {
+            Object item = renderItems.get(idx);
+            String slot = renderSlots.get(idx);
+            String prevSlot = idx > 0 ? renderSlots.get(idx - 1) : "";
+            int marginStart = 0;
+            if (idx > 0) {
+                if ("bluetooth_handsfree_battery".equals(slot) && "bluetooth".equals(prevSlot)) {
+                    // Keep Bluetooth battery bar paired snugly right next to the Bluetooth icon
+                    marginStart = Math.max(dpInt(1.0f * sc), Math.min(dpInt(3.0f * sc), gap));
+                } else {
+                    marginStart = gap;
+                }
+            }
+
+            if (item instanceof Integer) {
+                int pct = (Integer) item;
+                BtBatteryView bv = new BtBatteryView(app);
+                bv.configure(pct, sc, ac.btBatteryStyle, tint, ac.btBatteryColor, ac.btBatteryDynamicColor);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    iconH
+                );
+                lp.gravity = Gravity.CENTER_VERTICAL;
+                if (marginStart != 0) lp.setMarginStart(marginStart);
+                filteredStatusIconsBox.addView(bv, lp);
+                continue;
+            }
+
+            Drawable d = ((ImageView) item).getDrawable();
             if (d == null) continue;
             Drawable copy = d.getConstantState() != null ? d.getConstantState().newDrawable(app.getResources()).mutate() : d;
 
@@ -3907,19 +4077,74 @@ public class StatusBarController {
             iv.setMaxWidth(maxW);
             iv.setMaxHeight(iconH);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            iv.setColorFilter(tint, PorterDuff.Mode.SRC_IN);
+            int itemTint = tint;
+            if ("bluetooth_handsfree_battery".equals(slot)) {
+                int effPct = (btApiBatteryLevel >= 0 && btApiBatteryLevel <= 100) ? btApiBatteryLevel : readBtBatteryLevelFromSlot((ImageView) item);
+                if (ac.btBatteryDynamicColor && effPct >= 0) {
+                    itemTint = effPct <= 20 ? 0xFFFF453A : (effPct <= 40 ? 0xFFFFAB40 : 0xFF34D399);
+                } else if (ac.btBatteryColor != 0) {
+                    itemTint = ac.btBatteryColor;
+                }
+            }
+            iv.setColorFilter(itemTint, PorterDuff.Mode.SRC_IN);
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 iconH
             );
             lp.gravity = Gravity.CENTER_VERTICAL;
-            if (idx > 0) lp.setMarginStart(gap);
+            if (marginStart != 0) lp.setMarginStart(marginStart);
             filteredStatusIconsBox.addView(iv, lp);
         }
-        filteredStatusIconsBox.setVisibility(activeSources.isEmpty() ? View.GONE : View.VISIBLE);
+        filteredStatusIconsBox.setVisibility(renderItems.isEmpty() ? View.GONE : View.VISIBLE);
         syncAutoCollapse(true);
         invalidateKeyguardMirror();
+    }
+
+    /** Parses HyperOS bluetooth_handsfree_battery StatusBarIcon resource name (e.g. stat_sys_bt_battery_6 -> 60%). */
+    private int readBtBatteryLevelFromSlot(View v) {
+        try {
+            Class<?> cls = v.getClass();
+            Method m = getStatusBarIconMethodCache.get(cls);
+            if (m == null && !getStatusBarIconMethodCache.containsKey(cls)) {
+                try { m = cls.getMethod("getStatusBarIcon"); } catch (Throwable ignored) {}
+                getStatusBarIconMethodCache.put(cls, m);
+            }
+            if (m == null) return -1;
+            Object sbi = m.invoke(v);
+            if (sbi == null) return -1;
+            if (!statusBarIconIconFieldSearched) {
+                statusBarIconIconFieldSearched = true;
+                statusBarIconIconField = findFieldRecursive(sbi.getClass(), "icon");
+                if (statusBarIconIconField != null) statusBarIconIconField.setAccessible(true);
+            }
+            Object iconObj = statusBarIconIconField != null ? statusBarIconIconField.get(sbi) : null;
+            if (iconObj instanceof Icon) {
+                Icon ic = (Icon) iconObj;
+                if (ic.getType() == Icon.TYPE_RESOURCE) {
+                    int resId = ic.getResId();
+                    if (resId != 0) {
+                        String name = app.getResources().getResourceEntryName(resId);
+                        if (name != null) {
+                            String low = name.toLowerCase();
+                            int end = low.length() - 1;
+                            while (end >= 0 && !Character.isDigit(low.charAt(end))) end--;
+                            if (end >= 0) {
+                                int start = end;
+                                while (start > 0 && Character.isDigit(low.charAt(start - 1))) start--;
+                                int val = Integer.parseInt(low.substring(start, end + 1));
+                                if (val >= 0 && val <= 10) return val * 10;
+                                if (val > 10 && val <= 100) return val;
+                            }
+                            if (low.contains("full")) return 100;
+                            if (low.contains("low") || low.contains("empty")) return 10;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1;
     }
 
     private String getSlotName(View v) {

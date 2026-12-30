@@ -1,5 +1,19 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v3.5.0 (2026-12-30)
+### Hiển thị Vạch pin thiết bị Bluetooth sắc nét ngay trên Thanh trạng thái!
+- **Mở khoá & nâng cấp Vạch pin thiết bị Bluetooth (`BtBatteryView` + `StatusBarController`)**:
+  - Đọc đồng thời từ cả 2 nguồn: **Android Bluetooth API (`ACTION_BATTERY_LEVEL_CHANGED` / `BluetoothDevice.getBatteryLevel()`, chính xác từng 1%)** và **slot `bluetooth_handsfree_battery` của HyperOS** (giải quyết tình trạng HyperOS mặc định ẩn vạch pin tai nghe ở thanh trạng thái chính và chỉ hiện khi kéo Trung tâm điều khiển!).
+  - Chạy hoàn toàn theo sự kiện (event-driven trên nền, **0% polling thừa**).
+- **4 kiểu hiển thị + Màu pin động ngay trong mục *Biểu tượng trạng thái*** (tuỳ chỉnh độc lập cho cả 3 hồ sơ `2 dòng`, `3 dòng`, `Máy ngang` + xem trước 1:1):
+  - **Vạch pin đứng sắc nét (`bar`)** — chuẩn quang học `13dp` đồng đều cạnh icon Bluetooth `ᛒ`.
+  - **Vạch pin đứng + Số % (`bar_pct`)** — VD: `🔋 60%`.
+  - **Chỉ hiện số phần trăm gọn (`pct`)** — VD: `60%`.
+  - **Vạch pin gốc của HyperOS (`stock`)**.
+  - **Tự đổi màu theo mức pin Bluetooth (`btBatteryDynamicColor`)**: xanh ngọc `> 40%`, cam `≤ 40%`, đỏ cảnh báo `≤ 20%`, hoặc chọn màu riêng tuỳ ý!
+
+---
+
 ## v3.4.1 (2026-12-30)
 ### Sửa triệt để lỗi chữ 5G/4G bị kẹt SIM cũ khi đổi SIM Data + Tự ẩn khi có Wi-Fi / Tắt Data & Căn chỉnh Trái/Phải chuẩn xác!
 - **Sửa tận gốc lỗi đổi Data sang SIM 4G vẫn hiện chữ `5G` của SIM cũ** (`SignalMonitor`):
