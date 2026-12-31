@@ -1,15 +1,14 @@
 package com.hyperstatusbar;
 
 import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffXfermode;
 import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.util.Log;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -22,11 +21,18 @@ import android.widget.TextView;
 
 /**
  * Per-digit animated clock view: only characters that actually change roll/fade/scale
- * smoothly inside individually clipped digit slots, just like HyperOS / EliteTools.
+ * smoothly inside individually clipped tabular-width digit slots, with seamless whole-clock
+ * 2-color Gradient rendered via per-slot aligned LinearGradient shaders (ZERO saveLayer FBO
+ * switches, ZERO offscreen Bitmap allocations!) and a single shared 30fps animation driver
+ * instead of 120Hz ViewPropertyAnimators (4x fewer StatusBar/Compose redraws on 120Hz screens).
  */
 public class RollingClockView extends LinearLayout {
     private static final DecelerateInterpolator DECEL = new DecelerateInterpolator(1.6f);
     private static final OvershootInterpolator OVERSHOOT = new OvershootInterpolator(1.4f);
+    private static final long ANIM_STEP_MS = 32L; // Crisp ~31fps digit roll (4x less CPU/GPU than 120Hz VPA!)
+
+    private final Handler animHandler = new Handler(Looper.getMainLooper());
+    private final float density;
 
     private String currentText = "";
     private float textSizeDp = 13f;
@@ -35,27 +41,67 @@ public class RollingClockView extends LinearLayout {
     private int gradientColor2 = 0xFF64FFDA;
     private String gradientAngle = "horiz"; // horiz, diag, vert, aurora
     private String lastGradientSig = "";
-    private final Paint gradSrcInPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint shadowSrcInPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Typeface typeface = Typeface.DEFAULT_BOLD;
     private String animStyle = "move_down"; // move_down, move_up, fade, scale, none
     private float shadowRadius = 0f;
     private float shadowDy = 0f;
     private int shadowColor = 0;
     private Runnable onFrameCallback;
+    private boolean animTickScheduled = false;
+
+    private final Runnable animTickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            animTickScheduled = false;
+            long now = SystemClock.uptimeMillis();
+            boolean anyActive = false;
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                if (child instanceof DigitSlot) {
+                    if (((DigitSlot) child).stepAnimation(now)) {
+                        anyActive = true;
+                    }
+                }
+            }
+            if (onFrameCallback != null) {
+                onFrameCallback.run();
+            }
+            if (anyActive) {
+                animTickScheduled = true;
+                animHandler.postDelayed(this, ANIM_STEP_MS);
+            }
+        }
+    };
 
     public RollingClockView(Context context) {
         super(context);
+        this.density = context.getResources().getDisplayMetrics().density;
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
         setClipChildren(true);
         setClipToPadding(false);
-        gradSrcInPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
-        shadowSrcInPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
     }
 
     public void setOnFrameCallback(Runnable cb) {
         this.onFrameCallback = cb;
+    }
+
+    private void ensureAnimTickRunning() {
+        if (!animTickScheduled) {
+            animTickScheduled = true;
+            animHandler.postDelayed(animTickRunnable, ANIM_STEP_MS);
+        }
+    }
+
+    public void cancelRunningAnimations() {
+        animHandler.removeCallbacks(animTickRunnable);
+        animTickScheduled = false;
+        for (int i = 0; i < getChildCount(); i++) {
+            View child = getChildAt(i);
+            if (child instanceof DigitSlot) {
+                ((DigitSlot) child).cancelAnim();
+            }
+        }
     }
 
     public void setStyle(float sizeDp, Typeface tf, int color, String anim) {
@@ -96,6 +142,7 @@ public class RollingClockView extends LinearLayout {
         if (changed) {
             this.lastGradientSig = "";
             applyColorToChildren();
+            syncSlotGradientShaders(true);
             invalidate();
         }
     }
@@ -112,22 +159,41 @@ public class RollingClockView extends LinearLayout {
     }
 
     private void applyShadowToChildren() {
-        // When gradient mode is active, dispatchDraw renders a crisp dark silhouette shadow separately
-        // so SRC_IN gradient doesn't tint the shadow!
-        float r = gradientEnabled ? 0f : shadowRadius;
-        float d = gradientEnabled ? 0f : shadowDy;
-        int sc = gradientEnabled ? 0 : shadowColor;
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
             if (child instanceof DigitSlot) {
-                ((DigitSlot) child).setShadow(r, d, sc);
+                ((DigitSlot) child).setShadow(shadowRadius, shadowDy, shadowColor);
             }
         }
     }
 
-    private void ensureGradientShader(int w, int h) {
-        String sig = w + "x" + h + "|" + textColor + "|" + gradientColor2 + "|" + gradientAngle;
-        if (sig.equals(lastGradientSig) && gradSrcInPaint.getShader() != null) return;
+    @Override
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        super.onLayout(changed, l, t, r, b);
+        if (gradientEnabled) {
+            syncSlotGradientShaders(changed);
+        }
+    }
+
+    private void syncSlotGradientShaders(boolean force) {
+        int w = getWidth();
+        int h = getHeight();
+        if (!gradientEnabled) {
+            if (!lastGradientSig.isEmpty()) {
+                lastGradientSig = "";
+                for (int i = 0; i < getChildCount(); i++) {
+                    View child = getChildAt(i);
+                    if (child instanceof DigitSlot) {
+                        ((DigitSlot) child).clearGradientShader();
+                    }
+                }
+            }
+            return;
+        }
+        if (w <= 0 || h <= 0) return;
+
+        String sig = w + "x" + h + "|" + textColor + "|" + gradientColor2 + "|" + gradientAngle + "|" + getChildCount();
+        if (!force && sig.equals(lastGradientSig)) return;
         lastGradientSig = sig;
 
         float x0 = 0f, y0 = 0f, x1 = w, y1 = 0f;
@@ -155,50 +221,32 @@ public class RollingClockView extends LinearLayout {
         } else {
             cols = new int[] { textColor, gradientColor2 };
         }
-        gradSrcInPaint.setShader(new LinearGradient(x0, y0, x1, y1, cols, pos, Shader.TileMode.CLAMP));
-        Log.i("HyperStatusBar", "ClockGrad shader " + w + "x" + h + " " + gradientAngle
-            + " #" + Integer.toHexString(textColor) + " -> #" + Integer.toHexString(gradientColor2));
-    }
 
-    @Override
-    protected void dispatchDraw(Canvas canvas) {
-        int w = getWidth();
-        int h = getHeight();
-        if (!gradientEnabled || w <= 0 || h <= 0) {
-            super.dispatchDraw(canvas);
-            return;
+        boolean needsVerticalMatrixSync = "vert".equals(gradientAngle) || "diag".equals(gradientAngle);
+        for (int i = 0; i < getChildCount(); i++) {
+            View child = getChildAt(i);
+            if (child instanceof DigitSlot) {
+                DigitSlot slot = (DigitSlot) child;
+                // Align every DigitSlot's LinearGradient directly in whole-clock coordinates -> 0 saveLayer FBOs!
+                slot.applyWholeClockGradient(x0, y0, x1, y1, cols, pos, slot.getLeft(), slot.getTop(), needsVerticalMatrixSync);
+            }
         }
-        ensureGradientShader(w, h);
-
-        // Pass 1: Soft crisp dark drop shadow underneath the gradient digits
-        if (shadowRadius > 0f && shadowColor != 0) {
-            float dy = Math.max(1f, shadowDy);
-            int shSave = canvas.saveLayer(0f, 0f, w, h + dy + 2f, null);
-            canvas.translate(0f, dy);
-            super.dispatchDraw(canvas);
-            shadowSrcInPaint.setColor(shadowColor);
-            canvas.drawRect(-2f, -dy - 2f, w + 2f, h + 4f, shadowSrcInPaint);
-            canvas.restoreToCount(shSave);
-        }
-
-        // Pass 2: Seamless whole-clock LinearGradient across all static & rolling DigitSlots!
-        int fgSave = canvas.saveLayer(0f, 0f, w, h, null);
-        super.dispatchDraw(canvas);
-        canvas.drawRect(0f, 0f, w, h, gradSrcInPaint);
-        canvas.restoreToCount(fgSave);
     }
 
     public void playDemoRoll() {
         if ("none".equals(animStyle) || currentText.isEmpty()) return;
+        boolean started = false;
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
             if (child instanceof DigitSlot) {
                 char c = currentText.charAt(i);
                 if (Character.isDigit(c)) {
                     ((DigitSlot) child).animateTransition(String.valueOf(c), animStyle, true);
+                    started = true;
                 }
             }
         }
+        if (started) ensureAnimTickRunning();
     }
 
     public void setTimeText(String nextText, boolean animate) {
@@ -213,6 +261,7 @@ public class RollingClockView extends LinearLayout {
 
         String oldText = currentText;
         currentText = nextText;
+        boolean started = false;
         for (int i = 0; i < nextText.length(); i++) {
             char oldCh = oldText.charAt(i);
             char newCh = nextText.charAt(i);
@@ -224,30 +273,52 @@ public class RollingClockView extends LinearLayout {
                         ((DigitSlot) child).setImmediate(String.valueOf(newCh));
                     } else {
                         ((DigitSlot) child).animateTransition(String.valueOf(newCh), animStyle, false);
+                        started = true;
                     }
                 }
             }
         }
+        if (started) ensureAnimTickRunning();
+    }
+
+    private int computeFixedDigitWidthPx() {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setTextSize(dp(textSizeDp));
+        p.setTypeface(typeface);
+        try { p.setFontFeatureSettings("tnum"); } catch (Throwable ignored) {}
+        float maxW = 0f;
+        for (char d = '0'; d <= '9'; d++) {
+            float w = p.measureText(String.valueOf(d));
+            if (w > maxW) maxW = w;
+        }
+        return (int) Math.ceil(maxW);
     }
 
     private void rebuildSlots(String text, boolean animate) {
+        cancelRunningAnimations();
         removeAllViews();
         lastGradientSig = "";
         if (text == null || text.isEmpty()) return;
         int slotCol = gradientEnabled ? 0xFFFFFFFF : textColor;
+        int digitW = computeFixedDigitWidthPx();
+        boolean started = false;
         for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
             DigitSlot slot = new DigitSlot(getContext());
             slot.applyStyle(textSizeDp, typeface, slotCol);
-            if (!gradientEnabled && shadowRadius > 0f && shadowColor != 0) slot.setShadow(shadowRadius, shadowDy, shadowColor);
-            slot.setImmediate(String.valueOf(text.charAt(i)));
+            if (shadowRadius > 0f && shadowColor != 0) slot.setShadow(shadowRadius, shadowDy, shadowColor);
+            slot.setImmediate(String.valueOf(ch));
+            int slotW = (Character.isDigit(ch) && digitW > 0) ? digitW : ViewGroup.LayoutParams.WRAP_CONTENT;
             addView(slot, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                slotW,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ));
-            if (animate && Character.isDigit(text.charAt(i))) {
-                slot.animateTransition(String.valueOf(text.charAt(i)), animStyle, true);
+            if (animate && Character.isDigit(ch)) {
+                slot.animateTransition(String.valueOf(ch), animStyle, true);
+                started = true;
             }
         }
+        if (started) ensureAnimTickRunning();
     }
 
     private void applyColorToChildren() {
@@ -259,16 +330,30 @@ public class RollingClockView extends LinearLayout {
             }
         }
         applyShadowToChildren();
+        syncSlotGradientShaders(true);
         invalidate();
     }
 
     private float dp(float v) {
-        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+        return v * density;
     }
 
     private class DigitSlot extends FrameLayout {
         private final TextView currTv;
         private final TextView prevTv;
+        private LinearGradient currGrad;
+        private LinearGradient prevGrad;
+        private final Matrix currGradMat = new Matrix();
+        private final Matrix prevGradMat = new Matrix();
+        private float gradBaseOffsetX = 0f;
+        private float gradBaseOffsetY = 0f;
+        private boolean needsVertGradSync = false;
+
+        private boolean animating = false;
+        private String activeStyle = "none";
+        private long animStartMs = 0L;
+        private long animDurMs = 260L;
+        private float animDist = 0f;
 
         DigitSlot(Context ctx) {
             super(ctx);
@@ -288,6 +373,7 @@ public class RollingClockView extends LinearLayout {
             tv.setIncludeFontPadding(false);
             tv.setSingleLine(true);
             tv.setGravity(Gravity.CENTER);
+            try { tv.setFontFeatureSettings("tnum"); } catch (Throwable ignored) {}
             return tv;
         }
 
@@ -310,24 +396,73 @@ public class RollingClockView extends LinearLayout {
             prevTv.setShadowLayer(radius, 0f, dy, color);
         }
 
-        void setImmediate(String ch) {
-            currTv.animate().cancel();
-            prevTv.animate().cancel();
+        void applyWholeClockGradient(float x0, float y0, float x1, float y1, int[] cols, float[] pos,
+                                     int slotLeft, int slotTop, boolean syncVert) {
+            this.needsVertGradSync = syncVert;
+            this.gradBaseOffsetX = -(slotLeft + currTv.getLeft());
+            this.gradBaseOffsetY = -(slotTop + currTv.getTop());
+            currGrad = new LinearGradient(x0, y0, x1, y1, cols, pos, Shader.TileMode.CLAMP);
+            prevGrad = new LinearGradient(x0, y0, x1, y1, cols, pos, Shader.TileMode.CLAMP);
+            updateGradMatrices(currTv.getTranslationY(), prevTv.getTranslationY());
+            currTv.getPaint().setShader(currGrad);
+            prevTv.getPaint().setShader(prevGrad);
+            currTv.invalidate();
+            if (prevTv.getVisibility() == VISIBLE) prevTv.invalidate();
+        }
+
+        void clearGradientShader() {
+            currGrad = null;
+            prevGrad = null;
+            currTv.getPaint().setShader(null);
+            prevTv.getPaint().setShader(null);
+            currTv.invalidate();
+            prevTv.invalidate();
+        }
+
+        private void updateGradMatrices(float currTy, float prevTy) {
+            if (currGrad != null) {
+                currGradMat.setTranslate(gradBaseOffsetX, needsVertGradSync ? (gradBaseOffsetY - currTy) : gradBaseOffsetY);
+                currGrad.setLocalMatrix(currGradMat);
+            }
+            if (prevGrad != null) {
+                prevGradMat.setTranslate(gradBaseOffsetX, needsVertGradSync ? (gradBaseOffsetY - prevTy) : gradBaseOffsetY);
+                prevGrad.setLocalMatrix(prevGradMat);
+            }
+        }
+
+        void cancelAnim() {
+            animating = false;
             currTv.setTranslationY(0f);
             currTv.setAlpha(1f);
             currTv.setScaleX(1f);
             currTv.setScaleY(1f);
-            currTv.setText(ch);
+            prevTv.setTranslationY(0f);
+            prevTv.setAlpha(1f);
+            prevTv.setScaleX(1f);
+            prevTv.setScaleY(1f);
             prevTv.setVisibility(INVISIBLE);
+            if (needsVertGradSync) updateGradMatrices(0f, 0f);
+        }
+
+        void setImmediate(String ch) {
+            cancelAnim();
+            currTv.setText(ch);
         }
 
         void animateTransition(String newChar, String style, boolean isDemo) {
             String oldChar = isDemo ? newChar : (currTv.getText() != null ? currTv.getText().toString() : "");
-            currTv.animate().cancel();
-            prevTv.animate().cancel();
+            cancelAnim();
 
-            float dist = Math.max(dp(textSizeDp * 1.15f), getHeight() > 0 ? getHeight() : dp(14f));
-            long dur = 320L;
+            if ("none".equals(style)) {
+                currTv.setText(newChar);
+                return;
+            }
+
+            animDist = Math.max(dp(textSizeDp * 1.15f), getHeight() > 0 ? getHeight() : dp(14f));
+            activeStyle = style;
+            animDurMs = "fade".equals(style) ? 240L : 260L;
+            animStartMs = SystemClock.uptimeMillis();
+            animating = true;
 
             prevTv.setText(oldChar);
             prevTv.setVisibility(VISIBLE);
@@ -337,73 +472,58 @@ public class RollingClockView extends LinearLayout {
             prevTv.setScaleY(1f);
 
             currTv.setText(newChar);
+            applyProgress(0f);
+        }
 
-            if ("move_down".equals(style)) {
-                currTv.setTranslationY(-dist);
-                currTv.setAlpha(0.15f);
-                currTv.setScaleX(1f);
-                currTv.setScaleY(1f);
-                prevTv.animate().translationY(dist).alpha(0f).setDuration(dur).setInterpolator(DECEL)
-                    .withEndAction(() -> {
-                        prevTv.setVisibility(INVISIBLE);
-                        if (gradientEnabled) RollingClockView.this.invalidate();
-                        if (onFrameCallback != null) onFrameCallback.run();
-                    }).start();
-                currTv.animate().translationY(0f).alpha(1f).setDuration(dur).setInterpolator(DECEL)
-                    .setUpdateListener(a -> {
-                        if (gradientEnabled) RollingClockView.this.invalidate();
-                        if (onFrameCallback != null) onFrameCallback.run();
-                    }).start();
-            } else if ("move_up".equals(style)) {
-                currTv.setTranslationY(dist);
-                currTv.setAlpha(0.15f);
-                currTv.setScaleX(1f);
-                currTv.setScaleY(1f);
-                prevTv.animate().translationY(-dist).alpha(0f).setDuration(dur).setInterpolator(DECEL)
-                    .withEndAction(() -> {
-                        prevTv.setVisibility(INVISIBLE);
-                        if (gradientEnabled) RollingClockView.this.invalidate();
-                        if (onFrameCallback != null) onFrameCallback.run();
-                    }).start();
-                currTv.animate().translationY(0f).alpha(1f).setDuration(dur).setInterpolator(DECEL)
-                    .setUpdateListener(a -> {
-                        if (gradientEnabled) RollingClockView.this.invalidate();
-                        if (onFrameCallback != null) onFrameCallback.run();
-                    }).start();
-            } else if ("scale".equals(style)) {
-                currTv.setTranslationY(0f);
-                currTv.setAlpha(0f);
-                currTv.setScaleX(0.45f);
-                currTv.setScaleY(0.45f);
-                prevTv.animate().alpha(0f).scaleX(1.35f).scaleY(1.35f).setDuration(260L).setInterpolator(DECEL)
-                    .withEndAction(() -> {
-                        prevTv.setVisibility(INVISIBLE);
-                        if (gradientEnabled) RollingClockView.this.invalidate();
-                        if (onFrameCallback != null) onFrameCallback.run();
-                    }).start();
-                currTv.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320L).setInterpolator(OVERSHOOT)
-                    .setUpdateListener(a -> {
-                        if (gradientEnabled) RollingClockView.this.invalidate();
-                        if (onFrameCallback != null) onFrameCallback.run();
-                    }).start();
-            } else if ("fade".equals(style)) {
-                currTv.setTranslationY(0f);
-                currTv.setAlpha(0f);
-                currTv.setScaleX(1f);
-                currTv.setScaleY(1f);
-                prevTv.animate().alpha(0f).setDuration(260L).setInterpolator(DECEL)
-                    .withEndAction(() -> {
-                        prevTv.setVisibility(INVISIBLE);
-                        if (gradientEnabled) RollingClockView.this.invalidate();
-                        if (onFrameCallback != null) onFrameCallback.run();
-                    }).start();
-                currTv.animate().alpha(1f).setDuration(300L).setInterpolator(DECEL)
-                    .setUpdateListener(a -> {
-                        if (gradientEnabled) RollingClockView.this.invalidate();
-                        if (onFrameCallback != null) onFrameCallback.run();
-                    }).start();
-            } else {
-                setImmediate(newChar);
+        boolean stepAnimation(long nowMs) {
+            if (!animating) return false;
+            float raw = (nowMs - animStartMs) / (float) Math.max(1L, animDurMs);
+            if (raw >= 1f) {
+                cancelAnim();
+                return false;
+            }
+            applyProgress(Math.max(0f, Math.min(1f, raw)));
+            return true;
+        }
+
+        private void applyProgress(float raw) {
+            float p = DECEL.getInterpolation(raw);
+            if ("move_down".equals(activeStyle)) {
+                float pTy = animDist * p;
+                float cTy = -animDist * (1f - p);
+                prevTv.setTranslationY(pTy);
+                prevTv.setAlpha(1f - p);
+                currTv.setTranslationY(cTy);
+                currTv.setAlpha(0.15f + 0.85f * p);
+                if (needsVertGradSync) {
+                    updateGradMatrices(cTy, pTy);
+                    currTv.invalidate();
+                    prevTv.invalidate();
+                }
+            } else if ("move_up".equals(activeStyle)) {
+                float pTy = -animDist * p;
+                float cTy = animDist * (1f - p);
+                prevTv.setTranslationY(pTy);
+                prevTv.setAlpha(1f - p);
+                currTv.setTranslationY(cTy);
+                currTv.setAlpha(0.15f + 0.85f * p);
+                if (needsVertGradSync) {
+                    updateGradMatrices(cTy, pTy);
+                    currTv.invalidate();
+                    prevTv.invalidate();
+                }
+            } else if ("scale".equals(activeStyle)) {
+                float ps = 1f + 0.35f * p;
+                float cs = 0.45f + 0.55f * OVERSHOOT.getInterpolation(raw);
+                prevTv.setAlpha(1f - p);
+                prevTv.setScaleX(ps);
+                prevTv.setScaleY(ps);
+                currTv.setAlpha(p);
+                currTv.setScaleX(cs);
+                currTv.setScaleY(cs);
+            } else if ("fade".equals(activeStyle)) {
+                prevTv.setAlpha(1f - p);
+                currTv.setAlpha(p);
             }
         }
     }

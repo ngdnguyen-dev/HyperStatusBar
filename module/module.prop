@@ -1,7 +1,7 @@
 id=hyperstatusbar
 name=HyperStatusBar (Không cần LSPosed)
-version=v3.5.1
-versionCode=351
+version=v3.5.2
+versionCode=352
 author=ngdnguyen-dev
 description=Tuỳ biến thanh trạng thái HyperOS không cần LSPosed: hồ sơ 2 dòng & 3 dòng (Dynamic Island) độc lập 100%, ẩn thanh cử chỉ đáy màn hình nhưng vẫn giữ nguyên ấn giữ tìm kiếm, cử chỉ thanh trạng thái, chữ ký Gradient, RAM/120Hz, Âm lịch VN, màu nhiệt độ/W động, sóng kép tách màu & WebUI 1:1.
 updateJson=https://raw.githubusercontent.com/ngdnguyen-dev/HyperStatusBar/main/update.json

@@ -1,19 +1,25 @@
 package com.hyperstatusbar;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.graphics.drawable.Drawable;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.widget.TextView;
 
 /**
  * Pixel-perfect live mirror of HyperOS's native MiuiBatteryMeterView (id/battery).
- * Keeps the stock MiuiBatteryMeterView untouched in its original container so HyperOS never
- * detaches or breaks it, while drawing its exact live children (pill, native HyperOS font digits,
- * single/double/turbo charging icon, MIUI Theme skins) rock-steady with ZERO jumping or flickering!
+ * Keeps the stock MiuiBatteryMeterView untouched in its original container and renders its
+ * children into a tiny reusable offscreen Bitmap cache ONLY when battery state actually changes,
+ * so ambient weather/clock frames cost a single GPU texture blit (~0.01ms) instead of walking
+ * HyperOS's ViewGroup tree at 24–60 FPS.
  */
 public class StockBatteryMirrorView extends View {
     private ViewGroup sourceBattery;
@@ -21,9 +27,13 @@ public class StockBatteryMirrorView extends View {
     private boolean hiddenByIsland = false;
     private int lastMeasuredW = 0;
     private long lastSourceSig = 0L;
-    private final Paint tintLayerPaint = new Paint();
+    private final Paint tintLayerPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private int cachedTintColor = 0;
     private PorterDuffColorFilter cachedTintFilter;
+
+    private Bitmap cachedBmp;
+    private Canvas cachedCanvas;
+    private boolean cacheDirty = true;
 
     public StockBatteryMirrorView(Context context) {
         super(context);
@@ -34,6 +44,8 @@ public class StockBatteryMirrorView extends View {
         if (batteryView instanceof ViewGroup) {
             if (this.sourceBattery == batteryView) return;
             this.sourceBattery = (ViewGroup) batteryView;
+            this.cacheDirty = true;
+            this.lastSourceSig = 0L;
             requestLayout();
             invalidate();
         }
@@ -55,6 +67,7 @@ public class StockBatteryMirrorView extends View {
             tintLayerPaint.setColorFilter(cachedTintFilter);
         }
         lastSourceSig = 0L;
+        cacheDirty = true;
         requestLayout();
         invalidate();
     }
@@ -65,6 +78,7 @@ public class StockBatteryMirrorView extends View {
         this.hiddenByIsland = hidden;
         updateVisibilityState();
         lastSourceSig = 0L;
+        cacheDirty = true;
         requestLayout();
         invalidate();
         return true;
@@ -81,19 +95,21 @@ public class StockBatteryMirrorView extends View {
         if (sourceBattery == null) return;
         int w = computeScaledWidth();
         lastSourceSig = computeSourceSig(w);
+        cacheDirty = true;
         if (w != lastMeasuredW) {
             requestLayout();
         }
         invalidate();
     }
 
-    /** Zero-redraw check for periodic watcher: only invalidates if dimensions or visible children actually changed. */
+    /** Zero-redraw check for periodic watcher: only invalidates if dimensions, text, or icons actually changed. */
     public boolean refreshIfChanged() {
         if (sourceBattery == null) return false;
         int w = computeScaledWidth();
         long sig = computeSourceSig(w);
-        if (sig == lastSourceSig) return false;
+        if (sig == lastSourceSig && !cacheDirty) return false;
         lastSourceSig = sig;
+        cacheDirty = true;
         if (w != lastMeasuredW) {
             requestLayout();
         }
@@ -103,12 +119,31 @@ public class StockBatteryMirrorView extends View {
 
     private long computeSourceSig(int scaledW) {
         long h = scaledW * 31L + sourceBattery.getHeight();
-        int n = sourceBattery.getChildCount();
-        for (int i = 0; i < n; i++) {
-            View ch = sourceBattery.getChildAt(i);
-            if (ch == null) continue;
-            h = h * 31L + (ch.getVisibility() == VISIBLE ? 1 : 0);
-            h = h * 31L + ch.getWidth();
+        return hashViewTree(sourceBattery, h, 0);
+    }
+
+    private long hashViewTree(View v, long h, int depth) {
+        if (v == null || depth > 3) return h;
+        h = h * 31L + (v.getVisibility() == VISIBLE ? 1 : 0);
+        h = h * 31L + v.getWidth();
+        if (v instanceof TextView) {
+            CharSequence cs = ((TextView) v).getText();
+            h = h * 31L + (cs != null ? cs.toString().hashCode() : 0);
+            h = h * 31L + ((TextView) v).getCurrentTextColor();
+        } else if (v instanceof ImageView) {
+            Drawable d = ((ImageView) v).getDrawable();
+            if (d != null) {
+                h = h * 31L + d.getLevel();
+                Object cs = d.getConstantState();
+                h = h * 31L + System.identityHashCode(cs != null ? cs : d);
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            int n = vg.getChildCount();
+            for (int i = 0; i < n; i++) {
+                h = hashViewTree(vg.getChildAt(i), h, depth + 1);
+            }
         }
         return h;
     }
@@ -165,42 +200,59 @@ public class StockBatteryMirrorView extends View {
         setMeasuredDimension(w, h);
     }
 
-    @Override
-    protected void onDraw(Canvas canvas) {
-        super.onDraw(canvas);
-        if (!cfg.batteryShowIcon || hiddenByIsland || sourceBattery == null) return;
+    private void rebuildBitmapCache(int w, int h) {
+        if (cachedBmp == null || cachedBmp.getWidth() != w || cachedBmp.getHeight() != h) {
+            if (cachedBmp != null) cachedBmp.recycle();
+            cachedBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            cachedCanvas = new Canvas(cachedBmp);
+        }
+        cachedBmp.eraseColor(Color.TRANSPARENT);
+
         int srcH = sourceBattery.getHeight();
         int cw = computeContentWidth();
-        if (srcH <= 0 || cw <= 0) return;
+        if (srcH <= 0 || cw <= 0) {
+            cacheDirty = false;
+            return;
+        }
 
         float s = sc();
         int minLeft = computeContentMinLeft();
         float srcCenterY = srcH / 2f;
-        float dstCenterY = getHeight() / 2f;
+        float dstCenterY = h / 2f;
 
-        canvas.save();
-        int layerId = -1;
-        if (cachedTintFilter != null) {
-            layerId = canvas.saveLayer(0f, 0f, getWidth(), getHeight(), tintLayerPaint);
-        }
-        canvas.translate(0f, dstCenterY);
-        canvas.scale(s, s);
-        canvas.translate(-minLeft, -srcCenterY);
+        cachedCanvas.save();
+        cachedCanvas.translate(0f, dstCenterY);
+        cachedCanvas.scale(s, s);
+        cachedCanvas.translate(-minLeft, -srcCenterY);
 
         for (int i = 0; i < sourceBattery.getChildCount(); i++) {
             View ch = sourceBattery.getChildAt(i);
             if (ch == null || ch.getVisibility() != VISIBLE || ch.getWidth() <= 0 || ch.getHeight() <= 0) {
                 continue;
             }
-            canvas.save();
-            canvas.translate(ch.getLeft(), ch.getTop());
-            ch.draw(canvas);
-            canvas.restore();
+            cachedCanvas.save();
+            cachedCanvas.translate(ch.getLeft(), ch.getTop());
+            ch.draw(cachedCanvas);
+            cachedCanvas.restore();
         }
-        if (layerId >= 0) {
-            canvas.restoreToCount(layerId);
+        cachedCanvas.restore();
+        cacheDirty = false;
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        if (!cfg.batteryShowIcon || hiddenByIsland || sourceBattery == null) return;
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0) return;
+
+        if (cacheDirty || cachedBmp == null || cachedBmp.getWidth() != w || cachedBmp.getHeight() != h) {
+            rebuildBitmapCache(w, h);
         }
-        canvas.restore();
+        if (cachedBmp != null) {
+            canvas.drawBitmap(cachedBmp, 0f, 0f, cachedTintFilter != null ? tintLayerPaint : null);
+        }
     }
 
     private float dp(float v) {

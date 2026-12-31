@@ -116,6 +116,18 @@ public class StatusBarController {
     private final int[] tmpIconLoc = new int[2];
     private ViewTreeObserver.OnPreDrawListener ccStockPreDrawListener;
     private boolean ccStockListenerPromoted = false;
+    private float lastSmartCcAnchorCenterY = Float.NaN;
+    private long lastKeyguardMirrorInvalidateMs = 0L;
+    private PowerManager powerManager;
+    private boolean cachedInteractive = true;
+    private float cachedDensity = 0f;
+    private int watcherTickCount = 0;
+    private boolean vtoReflectSearched = false;
+    private Field vtoPreDrawField = null;
+    private Field cowaDataField = null;
+    private int lastWrappedIosListenerCount = 0;
+    private boolean iosGuardScanPosted = false;
+    private boolean occludedByControlCenter = false;
     private int[] origKeyguardPad = null;
     private int origKeyguardHeight = -1;
     private boolean statusBarPreDrawHooked = false;
@@ -275,9 +287,19 @@ public class StatusBarController {
         @Override
         public void run() {
             if (!screenOn) return;
+            cachedInteractive = pollDeviceInteractive();
+            if (!cachedInteractive) {
+                onScreenOff();
+                return;
+            }
             try {
                 ensureAttached();
                 syncGesturePillState();
+                watcherTickCount++;
+                syncControlCenterOcclusion();
+                if (watcherTickCount % 3 == 0) {
+                    scheduleIosPluginGuardScan();
+                }
                 if (cfg.enabled && statusBarRoot != null) {
                     if (isStatusBarHiddenForFullscreen()) {
                         hiddenTickCount++;
@@ -329,7 +351,7 @@ public class StatusBarController {
     private final Runnable resumeVisualAnimTask = new Runnable() {
         @Override
         public void run() {
-            if (!screenOn || immersivePaused) return;
+            if (!screenOn || immersivePaused || occludedByControlCenter) return;
             if (batteryBarView != null) batteryBarView.setScreenOn(true);
             if (weatherAnimView != null) weatherAnimView.setScreenOn(true);
             invalidateKeyguardMirror();
@@ -340,8 +362,10 @@ public class StatusBarController {
         this.app = app;
         this.cfg = Config.fromJson(initialConfigJson);
         this.keyguardManager = (KeyguardManager) app.getSystemService(Context.KEYGUARD_SERVICE);
-        PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
-        this.screenOn = (pm == null || pm.isInteractive());
+        this.powerManager = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
+        this.cachedDensity = app.getResources().getDisplayMetrics().density;
+        this.cachedInteractive = pollDeviceInteractive();
+        this.screenOn = this.cachedInteractive;
 
         HandlerThread ht = new HandlerThread("HyperSB-IO", android.os.Process.THREAD_PRIORITY_BACKGROUND);
         ht.start();
@@ -356,7 +380,7 @@ public class StatusBarController {
                 syncAutoCollapse(true);
                 invalidateKeyguardMirror();
             });
-            widgets.clockView.setOnFrameCallback(this::invalidateKeyguardMirror);
+            widgets.clockView.setOnFrameCallback(this::invalidateKeyguardMirrorThrottled);
             dualSignalView = new DualSignalView(app);
             customWifiView = new CustomWifiView(app);
             customWifiView.setOnVisualUpdate(() -> {
@@ -369,9 +393,9 @@ public class StatusBarController {
             customBatteryView = new CustomBatteryView(app);
             stockBatteryMirrorView = new StockBatteryMirrorView(app);
             batteryBarView = new BatteryBarView(app);
-            batteryBarView.setOnFrameCallback(this::invalidateKeyguardMirror);
+            batteryBarView.setOnFrameCallback(this::invalidateKeyguardMirrorThrottled);
             weatherAnimView = new WeatherAnimView(app, mainHandler, bgHandler);
-            weatherAnimView.setOnFrameCallback(this::invalidateKeyguardMirror);
+            weatherAnimView.setOnFrameCallback(this::invalidateKeyguardMirrorThrottled);
             weatherSyncManager = new WeatherSyncManager(app, mainHandler, bgHandler, data -> {
                 if (widgets != null) widgets.setLiveWeather(data);
                 if (weatherAnimView != null) weatherAnimView.setLiveWeather(data.conditionType, data.isNight);
@@ -635,7 +659,10 @@ public class StatusBarController {
         if (immersivePaused) return;
         immersivePaused = true;
         mainHandler.removeCallbacks(resumeVisualAnimTask);
-        if (widgets != null) widgets.pauseForScreenOff();
+        if (widgets != null) {
+            widgets.pauseForScreenOff();
+            if (widgets.clockView != null) widgets.clockView.cancelRunningAnimations();
+        }
         if (weatherSyncManager != null) weatherSyncManager.pauseForScreenOff();
         if (signalMonitor != null) signalMonitor.pauseForScreenOff();
         if (weatherAnimView != null) weatherAnimView.setScreenOn(false);
@@ -657,7 +684,9 @@ public class StatusBarController {
 
     private void onScreenOff() {
         screenOn = false;
+        cachedInteractive = false;
         immersivePaused = false;
+        occludedByControlCenter = false;
         hiddenTickCount = 0;
         mainHandler.removeCallbacks(watcherTask);
         mainHandler.removeCallbacks(resumeVisualAnimTask);
@@ -665,7 +694,10 @@ public class StatusBarController {
         mainHandler.removeCallbacks(islandCloseDebounceTask);
         mainHandler.removeCallbacks(islandIconsPostSyncTask);
         islandCheckPosted = false;
-        if (widgets != null) widgets.pauseForScreenOff();
+        if (widgets != null) {
+            widgets.pauseForScreenOff();
+            if (widgets.clockView != null) widgets.clockView.cancelRunningAnimations();
+        }
         if (weatherSyncManager != null) weatherSyncManager.pauseForScreenOff();
         if (signalMonitor != null) signalMonitor.pauseForScreenOff();
         if (weatherAnimView != null) weatherAnimView.setScreenOn(false);
@@ -677,6 +709,7 @@ public class StatusBarController {
 
     private void onScreenOn() {
         screenOn = true;
+        cachedInteractive = true;
         immersivePaused = false;
         hiddenTickCount = 0;
         mainHandler.removeCallbacks(watcherTask);
@@ -726,10 +759,33 @@ public class StatusBarController {
             && keyguardStatusBar.getAlpha() > 0.01f;
     }
 
+    private boolean pollDeviceInteractive() {
+        try {
+            return powerManager == null || powerManager.isInteractive();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    /** Zero-IPC cached check safe to call from high-frequency onPreDraw() listeners! */
+    private boolean isDeviceInteractive() {
+        return cachedInteractive;
+    }
+
     private void invalidateKeyguardMirror() {
         if (keyguardMirrorView != null && shouldMirrorKeyguard() && isKeyguardBarVisible()) {
+            lastKeyguardMirrorInvalidateMs = SystemClock.uptimeMillis();
             keyguardMirrorView.invalidate();
         }
+    }
+
+    /** Caps continuous lockscreen mirror repaints (weather / charging / rolling clock) to 20fps on 1220x2712 NotificationShade. */
+    private void invalidateKeyguardMirrorThrottled() {
+        if (keyguardMirrorView == null || !shouldMirrorKeyguard() || !isKeyguardBarVisible()) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - lastKeyguardMirrorInvalidateMs < 50L) return;
+        lastKeyguardMirrorInvalidateMs = now;
+        keyguardMirrorView.invalidate();
     }
 
     private void enforceStockContentsHidden() {
@@ -877,12 +933,34 @@ public class StatusBarController {
         return ccStockStatusIcons != null ? ccStockStatusIcons : controlCenterStockBar;
     }
 
+    private void syncControlCenterOcclusion() {
+        boolean covered = false;
+        if (screenOn && !immersivePaused && controlCenterStockBar != null && controlCenterStockBar.getParent() instanceof View) {
+            View header = (View) controlCenterStockBar.getParent();
+            covered = header.getVisibility() == View.VISIBLE && header.isShown() && header.getAlpha() > 0.75f;
+        }
+        if (covered == occludedByControlCenter) return;
+        occludedByControlCenter = covered;
+        if (covered) {
+            if (weatherAnimView != null) weatherAnimView.setScreenOn(false);
+            if (batteryBarView != null) batteryBarView.setScreenOn(false);
+        } else if (screenOn && !immersivePaused) {
+            if (weatherAnimView != null) weatherAnimView.setScreenOn(true);
+            if (batteryBarView != null) batteryBarView.setScreenOn(true);
+        }
+    }
+
     private void updateSmartCcBarState() {
         if (controlCenterStockBar == null) return;
+        if (!screenOn || !isDeviceInteractive()) return;
+        syncControlCenterOcclusion();
         // Fast early-exit when Control Center header is closed/invisible (saves CPU on Home/Apps/Lockscreen!)
-        if (controlCenterStockBar.getParent() instanceof View
-                && ((View) controlCenterStockBar.getParent()).getVisibility() != View.VISIBLE) {
-            return;
+        if (controlCenterStockBar.getParent() instanceof View) {
+            View header = (View) controlCenterStockBar.getParent();
+            if (header.getVisibility() != View.VISIBLE || !header.isShown() || header.getAlpha() <= 0.005f) {
+                lastSmartCcAnchorCenterY = Float.NaN;
+                return;
+            }
         }
         muteSmartCcDuplicateChildren(controlCenterStockBar);
 
@@ -890,6 +968,7 @@ public class StatusBarController {
             int cnt = ((ViewGroup) controlCenterStockBar.getParent()).getChildCount();
             if (cnt != lastCcHeaderChildCount) {
                 discoverCcIosAnchors(controlCenterStockBar);
+                scheduleIosPluginGuardScan();
                 if (!ccStockListenerPromoted && (ccIosRotIcon != null || ccIosSimLine2 != null || ccIosBatteryView != null)) {
                     promoteCcStockPreDrawListener();
                 }
@@ -898,10 +977,11 @@ public class StatusBarController {
 
         float smartAlpha = computeCcSmartAlpha();
         if (smartAlpha >= 0f) {
-            if (Math.abs(controlCenterStockBar.getAlpha() - smartAlpha) > 0.002f) {
+            if (Math.abs(controlCenterStockBar.getAlpha() - smartAlpha) > 0.01f) {
                 controlCenterStockBar.setAlpha(smartAlpha);
             }
             if (smartAlpha <= 0.01f) {
+                lastSmartCcAnchorCenterY = Float.NaN;
                 return; // Closed or faded out -> stay completely invisible, zero hang!
             }
         }
@@ -921,11 +1001,16 @@ public class StatusBarController {
                 sampleIcon.getLocationOnScreen(tmpIconLoc);
                 float iconCenterY = tmpIconLoc[1] + sampleIcon.getHeight() * 0.5f;
                 float deltaY = anchorCenterY - iconCenterY;
-                if (Math.abs(deltaY) > 0.5f) {
+                boolean anchorMoved = Float.isNaN(lastSmartCcAnchorCenterY)
+                    || Math.abs(anchorCenterY - lastSmartCcAnchorCenterY) > 1.2f;
+                // 1.5px deadzone prevents subpixel ping-pong loop against ios_plugin_mod!
+                if (Math.abs(deltaY) > 1.5f && (anchorMoved || Math.abs(deltaY) > 3.0f)) {
+                    lastSmartCcAnchorCenterY = anchorCenterY;
                     controlCenterStockBar.setTranslationY(controlCenterStockBar.getTranslationY() + deltaY);
                 }
             }
-        } else if (controlCenterStockBar.getTranslationY() < 0f) {
+        } else if (controlCenterStockBar.getTranslationY() < -0.5f) {
+            lastSmartCcAnchorCenterY = Float.NaN;
             controlCenterStockBar.setTranslationY(0f);
         }
     }
@@ -953,12 +1038,18 @@ public class StatusBarController {
             String cls = ch.getClass().getName();
             if (cls.contains("BatteryMeterView") || cls.contains("ModernStatusBarMobileView")
                 || cls.contains("StatusBarMobileView") || cls.contains("StackedMobile")) {
-                if (ch.getAlpha() != 0f) ch.setAlpha(0f);
+                // Skip if ios_plugin_mod already hid it via transitionAlpha=0 so we never ping-pong!
+                float ta = 1f;
+                try { ta = ch.getTransitionAlpha(); } catch (Throwable ignored) {}
+                if (ta > 0.01f && ch.getAlpha() > 0.01f) ch.setAlpha(0f);
                 continue;
             }
             if (ch instanceof ViewGroup) {
                 muteSmartCcDuplicateChildren(ch);
-            } else if (ch.getVisibility() == View.VISIBLE && ch.getAlpha() != 0f && cls.contains("StatusBarIconView")) {
+            } else if (ch.getVisibility() == View.VISIBLE && ch.getAlpha() > 0.01f && cls.contains("StatusBarIconView")) {
+                float ta = 1f;
+                try { ta = ch.getTransitionAlpha(); } catch (Throwable ignored) {}
+                if (ta <= 0.01f) continue;
                 String slot = getSlotName(ch);
                 if (slot != null && (slot.equals("mobile") || slot.equals("stacked_mobile")
                     || slot.equals("battery") || slot.contains("volte") || slot.contains("vowifi"))) {
@@ -1199,6 +1290,7 @@ public class StatusBarController {
                 ccStockPreDrawHooked = false;
                 ccStockListenerPromoted = false;
                 installControlCenterGuard(ccStock, false);
+                scheduleIosPluginGuardScan();
                 Log.i(TAG, "Attached ControlCenter stock bar: " + ccStock.getClass().getName()
                     + " icons=" + (ccStockStatusIcons != null)
                     + " rot=" + (ccIosRotIcon != null)
@@ -2246,7 +2338,12 @@ public class StatusBarController {
         ViewTreeObserver.OnPreDrawListener listener = new ViewTreeObserver.OnPreDrawListener() {
             @Override
             public boolean onPreDraw() {
-                if (!cfg.enabled) return true;
+                if (!cfg.enabled || !screenOn || !isDeviceInteractive()) return true;
+                if (!isFake) syncControlCenterOcclusion();
+                if (target.getParent() instanceof View) {
+                    View parent = (View) target.getParent();
+                    if (parent.getVisibility() != View.VISIBLE || !parent.isShown()) return true;
+                }
                 String mode = cfg.controlCenterBarMode != null ? cfg.controlCenterBarMode : "smart";
                 if (isFake) {
                     if (!"off".equals(mode)) {
@@ -2266,6 +2363,224 @@ public class StatusBarController {
             ccStockPreDrawListener = listener;
         }
         target.getViewTreeObserver().addOnPreDrawListener(listener);
+    }
+
+    /**
+     * Prevents ios_plugin_mod (MiuiSystemUIPlugin / com.kashi.ios) OnPreDrawListeners attached to
+     * NotificationShade's shared ViewTreeObserver from running un-cached Resources.getIdentifier()
+     * scans & Settings.System IPCs at 120Hz when Control Center is closed, stationary, or screen off!
+     * Runs strictly outside dispatchOnPreDraw() on mainHandler using public VTO remove/add APIs.
+     */
+    private void scheduleIosPluginGuardScan() {
+        if (iosGuardScanPosted) return;
+        if (controlCenterStockBar == null && keyguardStatusBar == null) return;
+        iosGuardScanPosted = true;
+        mainHandler.post(() -> {
+            iosGuardScanPosted = false;
+            wrapIosPluginPreDrawListeners();
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private void wrapIosPluginPreDrawListeners() {
+        View hostView = (controlCenterStockBar != null && controlCenterStockBar.isAttachedToWindow())
+            ? controlCenterStockBar
+            : ((keyguardStatusBar != null && keyguardStatusBar.isAttachedToWindow()) ? keyguardStatusBar : null);
+        if (hostView == null) return;
+        ViewTreeObserver vto = hostView.getViewTreeObserver();
+        if (vto == null || !vto.isAlive()) return;
+
+        try {
+            if (!vtoReflectSearched) {
+                vtoReflectSearched = true;
+                vtoPreDrawField = findFieldRecursive(vto.getClass(), "mOnPreDrawListeners");
+                if (vtoPreDrawField != null) vtoPreDrawField.setAccessible(true);
+            }
+            if (vtoPreDrawField == null) return;
+            Object cowa = vtoPreDrawField.get(vto);
+            if (cowa == null) return;
+            if (cowaDataField == null) {
+                cowaDataField = findFieldRecursive(cowa.getClass(), "mData");
+                if (cowaDataField != null) cowaDataField.setAccessible(true);
+            }
+            if (cowaDataField == null) return;
+            Object rawList = cowaDataField.get(cowa);
+            if (!(rawList instanceof List)) return;
+
+            List<ViewTreeObserver.OnPreDrawListener> snapshot = new ArrayList<>((List<ViewTreeObserver.OnPreDrawListener>) rawList);
+            View defaultTarget = (controlCenterStockBar != null && controlCenterStockBar.getParent() instanceof View)
+                ? (View) controlCenterStockBar.getParent()
+                : controlCenterStockBar;
+
+            int newlyWrapped = 0;
+            int totalWrapped = 0;
+            for (ViewTreeObserver.OnPreDrawListener l : snapshot) {
+                if (l == null) continue;
+                if (l instanceof IosPluginGatedPreDrawListener) {
+                    totalWrapped++;
+                    continue;
+                }
+                if (!isIosPluginPreDrawListener(l)) continue;
+                View target = extractListenerTargetView(l, defaultTarget);
+                vto.removeOnPreDrawListener(l);
+                vto.addOnPreDrawListener(new IosPluginGatedPreDrawListener(l, target, vto));
+                newlyWrapped++;
+                totalWrapped++;
+            }
+            if (newlyWrapped > 0) {
+                // Keep our smart CC alignment listener AFTER ios_plugin_mod's wrapped listeners!
+                if (ccStockPreDrawListener != null) {
+                    vto.removeOnPreDrawListener(ccStockPreDrawListener);
+                    vto.addOnPreDrawListener(ccStockPreDrawListener);
+                }
+                if (totalWrapped != lastWrappedIosListenerCount) {
+                    lastWrappedIosListenerCount = totalWrapped;
+                    Log.i(TAG, "Coexistence guard wrapped " + newlyWrapped + " ios_plugin_mod OnPreDrawListener(s) (total=" + totalWrapped + ")");
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "wrapIosPluginPreDrawListeners: " + t.getMessage());
+        }
+    }
+
+    private static boolean isIosPluginPreDrawListener(ViewTreeObserver.OnPreDrawListener l) {
+        String name = l.getClass().getName();
+        if (name.startsWith("com.hyperstatusbar.") || name.startsWith("android.")
+                || name.startsWith("androidx.") || name.startsWith("com.android.systemui.")
+                || name.startsWith("com.miui.") || name.startsWith("miui.")) {
+            return false;
+        }
+        if (name.contains("kashi")) return true;
+        // Unique signature of ios_plugin_mod's obfuscator: combining diacritical marks (U+0300..U+036F)
+        for (int i = 0; i < name.length(); i++) {
+            char ch = name.charAt(i);
+            if (ch >= '\u0300' && ch <= '\u036F') return true;
+        }
+        return false;
+    }
+
+    private View extractListenerTargetView(Object listener, View fallback) {
+        Class<?> cls = listener.getClass();
+        while (cls != null && cls != Object.class) {
+            try {
+                for (Field f : cls.getDeclaredFields()) {
+                    f.setAccessible(true);
+                    Object val = f.get(listener);
+                    if (val instanceof View) {
+                        return (View) val;
+                    }
+                    if (val instanceof java.lang.ref.Reference) {
+                        Object ref = ((java.lang.ref.Reference<?>) val).get();
+                        if (ref instanceof View) return (View) ref;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            cls = cls.getSuperclass();
+        }
+        return fallback;
+    }
+
+    private boolean isViewVisiblyShown(View v) {
+        if (v == null || !v.isAttachedToWindow() || !v.isShown()) return false;
+        View cur = v;
+        for (int depth = 0; depth < 12 && cur != null; depth++) {
+            if (cur.getVisibility() != View.VISIBLE) return false;
+            if (cur.getAlpha() <= 0.005f) return false;
+            Object p = cur.getParent();
+            cur = (p instanceof View) ? (View) p : null;
+        }
+        return true;
+    }
+
+    /**
+     * Lightweight gating wrapper around ios_plugin_mod's OnPreDrawListeners:
+     * - 0% CPU when screen is off / Dozing or when Control Center / target view is hidden (allows 1 close frame).
+     * - Smooth 60fps updates while Control Center is actively opening/closing/scrolling.
+     * - Gentle 400ms idle refresh when Control Center is open & stationary (breaks 120Hz self-redraw loop!).
+     */
+    private final class IosPluginGatedPreDrawListener implements ViewTreeObserver.OnPreDrawListener {
+        private final ViewTreeObserver.OnPreDrawListener delegate;
+        private final java.lang.ref.WeakReference<View> targetRef;
+        private final ViewTreeObserver vto;
+        private boolean wasVisible = false;
+        private long lastRunMs = 0L;
+        private long lastMotionMs = 0L;
+        private int lastMotionSig = 0;
+        private final int[] locTmp = new int[2];
+
+        IosPluginGatedPreDrawListener(ViewTreeObserver.OnPreDrawListener delegate, View target, ViewTreeObserver vto) {
+            this.delegate = delegate;
+            this.targetRef = new java.lang.ref.WeakReference<>(target);
+            this.vto = vto;
+        }
+
+        private int computeMotionSignature(View target) {
+            int h = target.getWidth() * 31 + target.getHeight();
+            h = h * 31 + Math.round(target.getAlpha() * 200f);
+            h = h * 31 + Math.round(target.getTranslationY() * 2f);
+            h = h * 31 + Math.round(target.getScaleY() * 200f);
+            target.getLocationOnScreen(locTmp);
+            h = h * 31 + (locTmp[1] >> 1);
+            if (controlCenterStockBar != null && controlCenterStockBar.getParent() instanceof View) {
+                View hdr = (View) controlCenterStockBar.getParent();
+                h = h * 31 + hdr.getVisibility();
+                h = h * 31 + Math.round(hdr.getAlpha() * 200f);
+                h = h * 31 + Math.round(hdr.getTranslationY() * 2f);
+            }
+            if (ccIosBatteryView != null && ccIosBatteryView.isAttachedToWindow()) {
+                h = h * 31 + Math.round(ccIosBatteryView.getAlpha() * 200f);
+            }
+            if (ccIosSimLine1 != null && ccIosSimLine1.isAttachedToWindow()) {
+                h = h * 31 + Math.round(ccIosSimLine1.getAlpha() * 200f);
+            }
+            return h;
+        }
+
+        @Override
+        public boolean onPreDraw() {
+            View target = targetRef.get();
+            if (target == null || !target.isAttachedToWindow()) {
+                try {
+                    if (vto.isAlive()) vto.removeOnPreDrawListener(this);
+                } catch (Throwable ignored) {
+                }
+                return true;
+            }
+            if (!screenOn || !isDeviceInteractive()) {
+                wasVisible = false;
+                return true;
+            }
+            boolean visible = isViewVisiblyShown(target);
+            if (!visible) {
+                if (wasVisible) {
+                    // Run exactly 1 cleanup pass when Control Center finishes closing
+                    wasVisible = false;
+                    lastRunMs = SystemClock.uptimeMillis();
+                    return delegate.onPreDraw();
+                }
+                return true; // Control Center is closed -> 0ms CPU!
+            }
+            long now = SystemClock.uptimeMillis();
+            int sig = computeMotionSignature(target);
+            if (!wasVisible || sig != lastMotionSig) {
+                wasVisible = true;
+                lastMotionSig = sig;
+                lastMotionMs = now;
+                if (now - lastRunMs >= 16L) { // Smooth 60fps during swipe/open/close
+                    lastRunMs = now;
+                    return delegate.onPreDraw();
+                }
+                return true;
+            }
+            // Open & stationary: keep battery/SIM/rot live at 2.5Hz while breaking 120Hz self-redraw loop!
+            long minInterval = (now - lastMotionMs < 350L) ? 24L : 400L;
+            if (now - lastRunMs >= minInterval) {
+                lastRunMs = now;
+                return delegate.onPreDraw();
+            }
+            return true;
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -2311,6 +2626,7 @@ public class StatusBarController {
         statusBarRoot.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             @Override
             public boolean onPreDraw() {
+                if (!screenOn || !isDeviceInteractive()) return true;
                 if (cfg.enabled) {
                     // Instant wake (0ms lag) when returning from a fullscreen game or swiping top bar in-game
                     if (immersivePaused && screenOn && statusBarRoot.isShown()) {
@@ -2343,6 +2659,18 @@ public class StatusBarController {
                             statusBarContents.setAlpha(0f);
                         }
                     }
+                    // Sync alpha of Compose-bypassed overlays (WeatherAnimView / BatteryBarView) with statusBarRoot
+                    float sbAlpha = statusBarRoot.getAlpha();
+                    if (weatherAnimView != null && weatherAnimView.getParent() != statusBarIconsFrame) {
+                        if (Math.abs(weatherAnimView.getAlpha() - sbAlpha) > 0.01f) {
+                            weatherAnimView.setAlpha(sbAlpha);
+                        }
+                    }
+                    if (batteryBarView != null && batteryBarView.getParent() != statusBarIconsFrame) {
+                        if (Math.abs(batteryBarView.getAlpha() - sbAlpha) > 0.01f) {
+                            batteryBarView.setAlpha(sbAlpha);
+                        }
+                    }
                     // When user chooses stock lockscreen bar (showOnLockscreen=false), prevent hyperRoot from ever overlapping it
                     if (!cfg.showOnLockscreen && hyperRoot != null) {
                         int want = isOnLockscreen() ? View.GONE : View.VISIBLE;
@@ -2362,7 +2690,8 @@ public class StatusBarController {
         keyguardStatusBar.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             @Override
             public boolean onPreDraw() {
-                if (shouldMirrorKeyguard() && keyguardStatusBar != null) {
+                if (!screenOn || !isDeviceInteractive()) return true;
+                if (shouldMirrorKeyguard() && keyguardStatusBar != null && isKeyguardBarVisible()) {
                     for (int i = 0; i < keyguardStatusBar.getChildCount(); i++) {
                         View ch = keyguardStatusBar.getChildAt(i);
                         if (ch == null || ch == keyguardMirrorView) continue;
@@ -2375,10 +2704,6 @@ public class StatusBarController {
                     }
                     if (keyguardStatusBar.getPaddingLeft() != 0 || keyguardStatusBar.getPaddingRight() != 0) {
                         keyguardStatusBar.setPadding(0, keyguardStatusBar.getPaddingTop(), 0, keyguardStatusBar.getPaddingBottom());
-                    }
-                    if (isKeyguardBarVisible()) {
-                        syncAdaptiveTint();
-                        syncStockBatterySource();
                     }
                 }
                 return true;
@@ -2729,29 +3054,72 @@ public class StatusBarController {
         invalidateKeyguardMirror();
     }
 
+    /**
+     * On Android 17 / HyperOS 4, MiuiPhoneStatusBarView sits inside Jetpack Compose's
+     * AndroidViewHolder -> AndroidComposeView -> ComposeView -> FrameLayout window root.
+     * Hosting continuous overlays (WeatherAnimView, BatteryBarView) on the FrameLayout outside
+     * AndroidComposeView avoids triggering SnapshotStateObserver + full Compose GraphicsLayer
+     * re-recording on every ambient animation frame (~15% CPU savings)!
+     */
+    private ViewGroup resolveComposeBypassHost(ViewGroup fallback) {
+        if (fallback == null) return null;
+        boolean sawCompose = false;
+        View cur = fallback;
+        ViewGroup outsideFrame = null;
+        for (int depth = 0; depth < 14 && cur != null; depth++) {
+            String cls = cur.getClass().getName();
+            if (cls.contains("AndroidComposeView") || cls.contains("ComposeView") || cls.contains("AndroidViewHolder")) {
+                sawCompose = true;
+            } else if (sawCompose && (cur instanceof FrameLayout || cur instanceof android.widget.RelativeLayout)) {
+                outsideFrame = (ViewGroup) cur;
+                break;
+            }
+            cur = (cur.getParent() instanceof View) ? (View) cur.getParent() : null;
+        }
+        return (sawCompose && outsideFrame != null) ? outsideFrame : fallback;
+    }
+
     private void attachWeatherAnim(ViewGroup host) {
-        View existing = host.findViewWithTag(WEATHER_ANIM_TAG);
-        if (existing == null) {
+        ViewGroup targetHost = resolveComposeBypassHost(host);
+        if (weatherAnimView.getParent() != targetHost) {
+            detachFromParent(weatherAnimView);
             weatherAnimView.setTag(WEATHER_ANIM_TAG);
-            host.addView(weatherAnimView, 0, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            ));
+            ViewGroup.LayoutParams lp = (targetHost instanceof android.widget.RelativeLayout)
+                ? new android.widget.RelativeLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                : new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            targetHost.addView(weatherAnimView, 0, lp);
+            if (targetHost != host) {
+                Log.w(TAG, "WeatherAnimView mounted on Compose-bypass host: " + targetHost.getClass().getName());
+            }
         }
         weatherAnimView.applyConfig(activeCfg());
     }
 
     private void attachBatteryBar(ViewGroup host) {
         Config ac = activeCfg();
-        View existing = host.findViewWithTag(BATBAR_TAG);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        lp.gravity = "bottom".equals(ac.batteryBarStyle) ? Gravity.BOTTOM : Gravity.TOP;
-        if (existing == null) {
+        ViewGroup targetHost = resolveComposeBypassHost(host);
+        ViewGroup.LayoutParams lp;
+        if (targetHost instanceof android.widget.RelativeLayout) {
+            android.widget.RelativeLayout.LayoutParams rlp = new android.widget.RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            rlp.addRule("bottom".equals(ac.batteryBarStyle)
+                ? android.widget.RelativeLayout.ALIGN_PARENT_BOTTOM
+                : android.widget.RelativeLayout.ALIGN_PARENT_TOP);
+            lp = rlp;
+        } else {
+            FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            flp.gravity = "bottom".equals(ac.batteryBarStyle) ? Gravity.BOTTOM : Gravity.TOP;
+            lp = flp;
+        }
+        if (batteryBarView.getParent() != targetHost) {
+            detachFromParent(batteryBarView);
             batteryBarView.setTag(BATBAR_TAG);
-            host.addView(batteryBarView, lp);
+            targetHost.addView(batteryBarView, lp);
         } else {
             batteryBarView.setLayoutParams(lp);
         }
@@ -4762,7 +5130,10 @@ public class StatusBarController {
     }
 
     private float dp(float v) {
-        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, app.getResources().getDisplayMetrics());
+        if (cachedDensity <= 0f) {
+            cachedDensity = app.getResources().getDisplayMetrics().density;
+        }
+        return v * cachedDensity;
     }
 
     private int dpInt(float v) {

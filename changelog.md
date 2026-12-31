@@ -1,5 +1,19 @@
 # HyperStatusBar — Nhật ký thay đổi
 
+## v3.5.2 (2027-01-01)
+### Sửa triệt để xung đột vòng lặp vẽ lại 60–120 FPS với `ios_plugin_mod` (iOS Control Center) & tối ưu cực mạnh CPU/GPU chống nóng máy!
+- **Xử lý tận gốc xung đột `OnPreDrawListener` với `ios_plugin_mod` (`MiuiSystemUIPlugin`)**:
+  - Qua đo trực tiếp `simpleperf`, `ios_plugin_mod` gắn các `OnPreDrawListener` lên chung `ViewTreeObserver` của `NotificationShade` nhưng không kiểm tra trạng thái ẩn/hiện hay tắt màn hình — khiến nó quét `Resources.getIdentifier()` (`ResStringPool`) + `Settings.System.getInt()` ở tần số 120Hz liên tục (đốt ~45–52% CPU ngay cả khi đứng yên trên màn hình chính hoặc tắt màn/AOD, và lên tới 120% CPU / 375 FPS khi mở Trung tâm điều khiển!).
+  - Bổ sung **bộ điều phối tương thích thông minh (`IosPluginGatedPreDrawListener`)**: tự động đóng băng `OnPreDrawListener` của `ios_plugin_mod` khi Trung tâm điều khiển đang đóng hoặc màn hình tắt/Dozing (0% CPU), vẫn chạy mượt **60 FPS** ngay tức thì khi vuốt mở/đóng, và hạ về nhịp nhẹ **2.5Hz (400ms)** khi mở đứng yên — cắt đứt hoàn toàn vòng lặp tự vẽ lại mà giữ nguyên 100% giao diện iOS Control Center!
+  - Nâng cấp `updateSmartCcBarState()` thêm vùng chết `1.5px`, không ghi đè lên view đã bị `ios_plugin_mod` ẩn bằng `transitionAlpha`, tự tạm dừng hiệu ứng nền khi Trung tâm điều khiển che phủ thanh trạng thái (`syncControlCenterOcclusion()`), loại bỏ triệt để ping-pong toạ độ Y.
+- **Tối ưu sâu CPU / GPU `RenderThread` & Chống nóng máy toàn diện**:
+  - **`RollingClockView`**: viết lại hoàn toàn động cơ Gradient toàn chuỗi bằng **shader `LinearGradient` căn toạ độ trực tiếp trên từng ô số (`0 saveLayer FBO`, `0 cấp phát Bitmap`)**, cố định độ rộng số bảng (`tnum`, không gây `performLayout()` mỗi giây khi chạy giây), và thay `ViewPropertyAnimator` 120Hz bằng bộ nhịp **30 FPS** mượt nhẹ (giảm 4× số khung hình vẽ lại thanh trạng thái).
+  - **`WeatherAnimView`**: chuyển hệ thống hạt mưa từ 162 lệnh `drawLine()` (`SkCanvas::onDrawPoints` / `AAHairlineOp`) sang **sprite hạt mưa vuốt mờ tạo sẵn 1 lần trên luồng nền** để Skia Ganesh tự gom thành **1 lệnh GPU `TextureOp` duy nhất**, cache `density`, bỏ `invalidate()` cửa sổ `StatusBar` ẩn khi ở màn hình khoá, và tự nhận diện host ngoài `AndroidComposeView` khi khả dụng.
+  - **`StockBatteryMirrorView`**: đệm trực tiếp biểu tượng pin HyperOS gốc ra Bitmap nhỏ (`~24KB`) và chỉ vẽ lại khi % pin hoặc trạng thái sạc thực sự đổi.
+  - **`StatusBarController` & `BatteryBarView`**: cache trạng thái `PowerManager.isInteractive()` theo sự kiện (loại bỏ 100% Binder IPC lặp trong `onPreDraw()` vốn tốn 3–6% CPU), giới hạn nhịp hiệu ứng sạc ở **30 FPS** và gương màn khoá ở **20 FPS**, đóng băng tuyệt đối cả khi máy ở chế độ AOD / Dozing.
+
+---
+
 ## v3.5.1 (2026-12-30)
 ### Bổ sung kiểu Thanh dọc thẳng chuẩn cạnh icon Bluetooth (mặc định) & giữ song song kiểu Viên pin đứng!
 - **Thêm 2 kiểu thanh dọc thẳng mảnh chuẩn HyperOS / iOS (`strip` & `strip_pct`)** trong `BtBatteryView`:

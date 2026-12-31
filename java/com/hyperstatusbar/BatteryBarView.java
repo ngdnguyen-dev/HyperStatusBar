@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Shader;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
@@ -22,6 +23,7 @@ public class BatteryBarView extends View {
     private boolean charging = false;
     private boolean screenOn = true;
     private float pulseFrac = 0f;
+    private long lastPulseFrameMs = 0L;
     private ValueAnimator pulseAnim;
     private Runnable onFrameCallback;
     private LinearGradient cachedGrad;
@@ -71,6 +73,9 @@ public class BatteryBarView extends View {
                 pulseAnim.setRepeatCount(ValueAnimator.INFINITE);
                 pulseAnim.setInterpolator(new LinearInterpolator());
                 pulseAnim.addUpdateListener(a -> {
+                    long now = SystemClock.uptimeMillis();
+                    if (now - lastPulseFrameMs < 33L) return; // Cap shimmer at 30fps (4x less GPU load on 120Hz!)
+                    lastPulseFrameMs = now;
                     pulseFrac = (float) a.getAnimatedValue();
                     invalidate();
                     if (onFrameCallback != null) onFrameCallback.run();

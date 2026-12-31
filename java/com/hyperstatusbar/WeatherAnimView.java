@@ -39,6 +39,13 @@ public class WeatherAnimView extends View {
     private final Handler mainHandler;
     private final Handler bgHandler;
     private final Random rng = new Random();
+    private final float density;
+
+    // Pre-rendered GPU-batched tapered raindrop needle sprites (eliminates Skia AAHairlineOp!)
+    private volatile Bitmap rainNeedleLightBmp;
+    private volatile Bitmap rainNeedleDarkBmp;
+    private volatile Bitmap rainNeedleHeavyLightBmp;
+    private volatile Bitmap rainNeedleHeavyDarkBmp;
 
     // Reusable Paints & geometry (0 per-frame GC)
     private final Paint washPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -156,9 +163,17 @@ public class WeatherAnimView extends View {
             float dt = (lastStepMs > 0L) ? Math.min(0.08f, Math.max(0.016f, (now - lastStepMs) / 1000f)) : 0.042f;
             lastStepMs = now;
             stepAnimation(dt);
-            invalidate();
+            boolean visibleHere = (getVisibility() == VISIBLE);
+            if (visibleHere) {
+                invalidate();
+            }
             if (onFrameCallback != null) onFrameCallback.run();
-            mainHandler.postDelayed(this, computeFrameDelayMs());
+            long delay = computeFrameDelayMs();
+            if (!visibleHere) {
+                // On Lockscreen (mirrored onto 1220x2712 NotificationShade), cap smoothly at 20fps
+                delay = Math.max(50L, delay);
+            }
+            mainHandler.postDelayed(this, delay);
         }
     };
 
@@ -166,6 +181,7 @@ public class WeatherAnimView extends View {
         super(context);
         this.mainHandler = mainHandler;
         this.bgHandler = bgHandler;
+        this.density = context.getResources().getDisplayMetrics().density;
         setClickable(false);
         setFocusable(false);
         strokePaint.setStyle(Paint.Style.STROKE);
@@ -211,6 +227,7 @@ public class WeatherAnimView extends View {
             running = true;
             lastStepMs = System.currentTimeMillis();
             ensureTexturesAsync();
+            mainHandler.removeCallbacks(frameTask);
             mainHandler.postDelayed(frameTask, 130L);
         }
     }
@@ -230,6 +247,7 @@ public class WeatherAnimView extends View {
             if (screenOn && !running) {
                 running = true;
                 lastStepMs = System.currentTimeMillis();
+                mainHandler.removeCallbacks(frameTask);
                 mainHandler.post(frameTask);
             }
         } else {
@@ -249,14 +267,14 @@ public class WeatherAnimView extends View {
 
     /** Smart battery-saving frame pacing: honors user FPS cap AND automatically throttles slow ambient scenes. */
     private long computeFrameDelayMs() {
-        int userFps = Math.max(12, Math.min(30, cfg.weatherAnimFps));
+        int userFps = Math.max(12, Math.min(25, cfg.weatherAnimFps));
         String style = resolveEffectiveStyle();
         boolean fastEvent = "rain_clouds".equals(style)
             || ("thunder".equals(style) && lightningElapsed >= 0f)
             || ("clear_night".equals(style) && meteorActive)
             || "thunder".equals(style);
         int targetFps = fastEvent ? userFps : Math.min(userFps, 18);
-        return Math.max(33L, 1000L / targetFps);
+        return Math.max(40L, 1000L / targetFps);
     }
 
     private boolean isCurrentlyNight() {
@@ -294,6 +312,10 @@ public class WeatherAnimView extends View {
                 Bitmap neb = generateNebulaStrip(384, 56, 307);
                 Bitmap beam = createSoftSunBeamBitmap(180, 96);
                 Bitmap bok = createSoftBokehBitmap(32);
+                Bitmap rnL = createRainNeedleBitmap(20, 64, 0.18f, false);
+                Bitmap rnD = createRainNeedleBitmap(20, 64, 0.18f, true);
+                Bitmap rnHL = createRainNeedleBitmap(24, 64, 0.27f, false);
+                Bitmap rnHD = createRainNeedleBitmap(24, 64, 0.27f, true);
 
                 dayCloudFarBmp = dFar;
                 dayCloudNearBmp = dNear;
@@ -307,6 +329,10 @@ public class WeatherAnimView extends View {
                 nebulaBmp = neb;
                 sunBeamBmp = beam;
                 bokehBmp = bok;
+                rainNeedleLightBmp = rnL;
+                rainNeedleDarkBmp = rnD;
+                rainNeedleHeavyLightBmp = rnHL;
+                rainNeedleHeavyDarkBmp = rnHD;
                 texturesReady = true;
                 mainHandler.post(this::invalidate);
             } catch (Throwable ignored) {
@@ -1199,46 +1225,74 @@ public class WeatherAnimView extends View {
         }
     }
 
-    /** Razor-fine translucent motion-blurred rain needles that fade smoothly before the bottom edge (zero hard seam!). */
-    private void drawRainLayer(Canvas canvas, int w, int h, boolean heavy, float opacity, float intensity) {
-        int activeCount = Math.min(MAX_RAIN, Math.round((heavy ? 54 : 38) * intensity));
-        float slant = heavy ? 0.27f : 0.18f;
+    /** Pre-renders a razor-fine smoothly tapered slanted rain needle once on bgHandler so GPU batches all drops into 1 TextureOp! */
+    private Bitmap createRainNeedleBitmap(int w, int h, float slant, boolean darkTint) {
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        float padX = 2.5f;
+        float x0 = padX;
+        float y0 = 2f;
+        float lenY = h - 4f;
+        float x1 = Math.min(w - padX, x0 + lenY * slant);
+        float y1 = y0 + lenY;
 
-        int rC = lightBackground ? 46 : 210;
-        int gC = lightBackground ? 108 : 230;
-        int bC = lightBackground ? 186 : 252;
+        int rTail = darkTint ? 46 : 210;
+        int gTail = darkTint ? 108 : 230;
+        int bTail = darkTint ? 186 : 252;
+        int rTip = darkTint ? 30 : 246;
+        int gTip = darkTint ? 88 : 251;
+        int bTip = darkTint ? 172 : 255;
+
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(2.6f);
+        p.setShader(new LinearGradient(
+            x0, y0, x1, y1,
+            new int[]{
+                Color.argb(0, rTail, gTail, bTail),
+                Color.argb(85, rTail, gTail, bTail),
+                Color.argb(175, rTail, gTail, bTail),
+                Color.argb(245, rTip, gTip, bTip)
+            },
+            new float[]{0f, 0.35f, 0.78f, 1f},
+            Shader.TileMode.CLAMP
+        ));
+        c.drawLine(x0, y0, x1, y1, p);
+        return bmp;
+    }
+
+    /**
+     * GPU-batched razor-fine motion-blurred rain needles: draws every drop from a single shared
+     * pre-rendered tapered sprite texture so Skia Ganesh merges all drops into 1 TextureOp
+     * (0 SkCanvas::onDrawPoints, 0 AAHairlineOp tessellation, smooth continuous alpha taper!).
+     */
+    private void drawRainLayer(Canvas canvas, int w, int h, boolean heavy, float opacity, float intensity) {
+        Bitmap sprite = heavy
+            ? (lightBackground ? rainNeedleHeavyDarkBmp : rainNeedleHeavyLightBmp)
+            : (lightBackground ? rainNeedleDarkBmp : rainNeedleLightBmp);
+        if (sprite == null) return;
+
+        int activeCount = Math.min(MAX_RAIN, Math.round((heavy ? 48 : 34) * intensity));
+        float aspect = sprite.getWidth() / (float) Math.max(1, sprite.getHeight());
+        float hFadeTop = h * 0.96f;
+        float hFadeSpan = Math.max(1f, h * 0.34f);
 
         for (int i = 0; i < activeCount; i++) {
             float d = rDepth[i];
             float len = rLen[i] * (heavy ? 1.18f : 1.0f);
-            float dx = len * slant;
             float x0 = rx[i], y0 = ry[i];
-            float x1 = x0 + dx, y1 = y0 + len;
+            float midY = y0 + len * 0.5f;
+            float botFade = clamp01((hFadeTop - midY) / hFadeSpan);
+            if (botFade <= 0.04f) continue;
 
-            // Smooth fade-out across bottom 32% of status bar -> drops dissolve into wallpaper naturally!
-            float midY = (y0 + y1) * 0.5f;
-            float botFade = clamp01((h * 0.96f - midY) / (h * 0.34f));
-            if (botFade <= 0.02f) continue;
+            int alpha = Math.round((0.22f + d * 0.52f) * opacity * botFade * 255f);
+            if (alpha <= 4) continue;
 
-            // True crisp hairline needle width: 0.7px .. 1.6px on 480dpi (NOT chunky 4px sticks!)
-            float wPx = dp(0.22f + d * 0.28f);
-            float baseA = (0.18f + d * 0.44f) * opacity * botFade;
-
-            // 3-stage smooth tapered motion-blur streak (invisible tail -> soft body -> crisp silver tip)
-            float mx1 = x0 + dx * 0.45f, my1 = y0 + len * 0.45f;
-            float mx2 = x0 + dx * 0.80f, my2 = y0 + len * 0.80f;
-
-            strokePaint.setStrokeWidth(wPx * 0.65f);
-            strokePaint.setColor(Color.argb(Math.round(baseA * 72f), rC, gC, bC));
-            canvas.drawLine(x0, y0, mx1, my1, strokePaint);
-
-            strokePaint.setStrokeWidth(wPx * 0.90f);
-            strokePaint.setColor(Color.argb(Math.round(baseA * 155f), rC, gC, bC));
-            canvas.drawLine(mx1, my1, mx2, my2, strokePaint);
-
-            strokePaint.setStrokeWidth(wPx);
-            strokePaint.setColor(Color.argb(Math.round(baseA * 225f), lightBackground ? 30 : 244, lightBackground ? 88 : 250, lightBackground ? 172 : 255));
-            canvas.drawLine(mx2, my2, x1, y1, strokePaint);
+            float drawW = Math.max(dp(2.6f), len * aspect * (0.75f + d * 0.35f));
+            texPaint.setAlpha(alpha);
+            dstRect.set(x0, y0, x0 + drawW, y0 + len);
+            canvas.drawBitmap(sprite, null, dstRect, texPaint);
         }
     }
 
@@ -1323,6 +1377,6 @@ public class WeatherAnimView extends View {
     }
 
     private float dp(float v) {
-        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+        return v * density;
     }
 }
